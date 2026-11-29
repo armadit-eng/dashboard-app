@@ -55,19 +55,23 @@ jobs:
       - name: Ensure debug keystore exists
         run: |
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            if [ -f debug.keystore.base64 ]; then
+              tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
 
       - name: Run unit tests and build Debug APK
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --console=plain --stacktrace
+        run: gradle :app:testDebugUnitTest :app:assembleDebug -PappVersionCode=${{ github.run_number }} -PappVersionName=1.0.${{ github.run_number }} --console=plain --stacktrace
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -81,10 +85,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="build-${{ github.run_number }}"
+          TAG="v1.0.${{ github.run_number }}"
           SHORT_SHA="${GITHUB_SHA::7}"
           cp app/build/outputs/apk/debug/app-debug.apk "dashboard-app-${TAG}.apk"
           gh release create "$TAG" "dashboard-app-${TAG}.apk" \
             --target "$GITHUB_SHA" \
-            --title "Build #${{ github.run_number }} (${SHORT_SHA})" \
-            --notes "APK debug otomatis dari commit ${SHORT_SHA}."
+            --title "v1.0.${{ github.run_number }} (${SHORT_SHA})" \
+            --notes "Pembaruan Dashboard App versi 1.0.${{ github.run_number }} (commit ${SHORT_SHA})."
