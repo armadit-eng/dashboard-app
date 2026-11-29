@@ -8,6 +8,8 @@ import com.dashboard.app.dashboard_app.model.Battery2Data
 import com.dashboard.app.dashboard_app.model.BatterySourcePriority
 import com.dashboard.app.dashboard_app.model.BmsProtocol
 import com.dashboard.app.dashboard_app.model.ChargingIndicatorState
+import com.dashboard.app.dashboard_app.model.ChargingLogEntry
+import com.dashboard.app.dashboard_app.model.ChargingSummary
 import com.dashboard.app.dashboard_app.model.ConnectionStateX
 import com.dashboard.app.dashboard_app.model.ControllerProtocol
 import com.dashboard.app.dashboard_app.model.DailyChallenge
@@ -23,11 +25,17 @@ import com.dashboard.app.dashboard_app.model.MaintenanceStatus
 import com.dashboard.app.dashboard_app.model.MotorData
 import com.dashboard.app.dashboard_app.model.PersonalRecords
 import com.dashboard.app.dashboard_app.model.RidingScoreState
+import com.dashboard.app.dashboard_app.model.SprintPhase
+import com.dashboard.app.dashboard_app.model.SprintTimerState
 import com.dashboard.app.dashboard_app.model.TripRecord
+import com.dashboard.app.dashboard_app.model.TripReplayAnalysis
+import com.dashboard.app.dashboard_app.model.TripTrackSegment
 import com.dashboard.app.dashboard_app.model.kMotorErrorDefs
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -1338,5 +1346,235 @@ object TelemetryEngine {
         if (elapsedMs < 10 * 60_000L) return null
         val drop = lastParkSocPct - currentSocPct
         return if (drop in 0.8..35.0) drop else null
+    }
+
+    fun summarizeChargingLogs(
+        logs: List<ChargingLogEntry>,
+        tariffRpPerKwh: Double = 1447.0
+    ): ChargingSummary {
+        if (logs.isEmpty()) return ChargingSummary()
+        val totalWh = logs.sumOf { max(0.0, it.energyAddedWh) }
+        val totalKwh = totalWh / 1000.0
+        val totalMin = logs.sumOf { max(0, it.durationMin) }
+        val avgPower = if (totalMin > 0) {
+            totalWh / (totalMin / 60.0)
+        } else {
+            logs.map { it.avgPowerW }.filter { it > 0.0 }.let { list ->
+                if (list.isEmpty()) 0.0 else list.average()
+            }
+        }
+        return ChargingSummary(
+            sessionCount = logs.size,
+            totalEnergyKwh = totalKwh,
+            totalDurationMin = totalMin,
+            estimatedCostRp = (totalKwh * tariffRpPerKwh).roundToInt(),
+            avgPowerW = avgPower
+        )
+    }
+
+    fun buildTripReplayAnalysis(trip: TripRecord): TripReplayAnalysis {
+        val samples = trip.samples
+        val alts = samples.mapNotNull { it.altM }
+        var elevGain = 0.0
+        if (alts.size >= 2) {
+            var prevAlt = alts.first()
+            for (i in 1 until alts.size) {
+                val delta = alts[i] - prevAlt
+                if (delta > 0.8) {
+                    elevGain += delta
+                    prevAlt = alts[i]
+                } else if (delta < -0.8) {
+                    prevAlt = alts[i]
+                }
+            }
+        }
+        val posSamples = samples.filter { it.powerW > 0.0 }
+        val avgPower = if (posSamples.isNotEmpty()) posSamples.map { it.powerW }.average() else 0.0
+        val peakPower = max(trip.maxPowerW, samples.maxOfOrNull { it.powerW } ?: 0.0)
+        val socSamples = samples.filter { it.socPct in 1.0..100.0 }
+        val socDrop = if (socSamples.size >= 2) {
+            (socSamples.first().socPct - socSamples.last().socPct).takeIf { abs(it) >= 0.1 }
+        } else null
+
+        val gpsSamples = samples.mapIndexedNotNull { idx, pt ->
+            val lat = pt.lat
+            val lng = pt.lng
+            if (lat != null && lng != null && (abs(lat) > 0.001 || abs(lng) > 0.001)) {
+                Triple(idx, lat, lng)
+            } else null
+        }
+
+        val rawCoords: List<Pair<Double, Double>> = when {
+            gpsSamples.size >= 2 -> gpsSamples.map { it.second to it.third }
+            trip.pathPoints.size >= 2 -> trip.pathPoints.map { it.lat to it.lng }
+            else -> emptyList()
+        }
+
+        if (rawCoords.size < 2) {
+            return TripReplayAnalysis(
+                minAltM = alts.minOrNull(),
+                maxAltM = alts.maxOrNull(),
+                elevGainM = elevGain,
+                avgPowerW = avgPower,
+                peakPowerW = peakPower,
+                socDropPct = socDrop
+            )
+        }
+
+        val avgLat = rawCoords.map { it.first }.average()
+        val cosLat = cos(avgLat * PI / 180.0).coerceAtLeast(0.15)
+        val proj = rawCoords.map { (lat, lng) -> (lng * cosLat) to lat }
+        val minX = proj.minOf { it.first }
+        val maxX = proj.maxOf { it.first }
+        val minY = proj.minOf { it.second }
+        val maxY = proj.maxOf { it.second }
+        val spanX = (maxX - minX).coerceAtLeast(1e-6)
+        val spanY = (maxY - minY).coerceAtLeast(1e-6)
+        val span = max(spanX, spanY)
+        val padX = (1.0 - spanX / span) / 2.0
+        val padY = (1.0 - spanY / span) / 2.0
+
+        fun norm(p: Pair<Double, Double>): Pair<Float, Float> {
+            val nx = (padX + (p.first - minX) / span).toFloat().coerceIn(0f, 1f)
+            // Latitude increases upward, canvas Y increases downward
+            val ny = (1.0 - (padY + (p.second - minY) / span)).toFloat().coerceIn(0f, 1f)
+            return nx to ny
+        }
+
+        val normPts = proj.map(::norm)
+        val segments = mutableListOf<TripTrackSegment>()
+        if (gpsSamples.size >= 2) {
+            for (i in 0 until normPts.lastIndex) {
+                val p0 = normPts[i]
+                val p1 = normPts[i + 1]
+                val sIdx = gpsSamples[i + 1].first
+                val sample = samples[sIdx]
+                segments.add(
+                    TripTrackSegment(
+                        x0 = p0.first,
+                        y0 = p0.second,
+                        x1 = p1.first,
+                        y1 = p1.second,
+                        speedKmh = sample.speedKmh,
+                        powerW = sample.powerW,
+                        isRegen = sample.powerW < -30.0 || sample.currentA > 0.4,
+                        sampleIndex = sIdx
+                    )
+                )
+            }
+        } else {
+            val totalSeg = normPts.lastIndex
+            for (i in 0 until totalSeg) {
+                val p0 = normPts[i]
+                val p1 = normPts[i + 1]
+                val mappedIdx = if (samples.isNotEmpty()) {
+                    ((i.toDouble() / totalSeg) * samples.lastIndex).roundToInt().coerceIn(0, samples.lastIndex)
+                } else null
+                val sample = mappedIdx?.let { samples[it] }
+                segments.add(
+                    TripTrackSegment(
+                        x0 = p0.first,
+                        y0 = p0.second,
+                        x1 = p1.first,
+                        y1 = p1.second,
+                        speedKmh = sample?.speedKmh ?: trip.avgSpeedKmh,
+                        powerW = sample?.powerW ?: avgPower,
+                        isRegen = sample != null && (sample.powerW < -30.0 || sample.currentA > 0.4),
+                        sampleIndex = mappedIdx
+                    )
+                )
+            }
+        }
+
+        val samplePositions = if (samples.isNotEmpty()) {
+            val gpsPosByIdx = gpsSamples.mapIndexed { idxPos, triple -> triple.first to normPts[idxPos] }.toMap()
+            samples.indices.map { idx ->
+                gpsPosByIdx[idx] ?: run {
+                    val frac = if (samples.size > 1) idx.toDouble() / samples.lastIndex else 0.0
+                    val ptIdx = (frac * normPts.lastIndex).roundToInt().coerceIn(0, normPts.lastIndex)
+                    normPts[ptIdx]
+                }
+            }
+        } else normPts
+
+        return TripReplayAnalysis(
+            segments = segments,
+            samplePositions = samplePositions,
+            minAltM = alts.minOrNull(),
+            maxAltM = alts.maxOrNull(),
+            elevGainM = elevGain,
+            avgPowerW = avgPower,
+            peakPowerW = peakPower,
+            socDropPct = socDrop
+        )
+    }
+
+    fun updateSprintTimer(
+        prev: SprintTimerState,
+        speedKmh: Double?,
+        powerW: Double?,
+        nowMs: Long,
+        targetSpeedKmh: Double = 50.0
+    ): SprintTimerState {
+        val spd = speedKmh ?: 0.0
+        val pwr = max(0.0, powerW ?: 0.0)
+        return when (prev.phase) {
+            SprintPhase.IDLE -> {
+                if (spd <= 2.5) {
+                    prev.copy(phase = SprintPhase.ARMED, startTimeMs = 0L, elapsedMs = 0L, peakAccelPowerW = 0.0)
+                } else {
+                    prev
+                }
+            }
+            SprintPhase.ARMED -> {
+                when {
+                    spd <= 2.5 -> prev
+                    spd >= targetSpeedKmh -> prev.copy(phase = SprintPhase.IDLE, startTimeMs = 0L, elapsedMs = 0L)
+                    else -> prev.copy(
+                        phase = SprintPhase.RUNNING,
+                        startTimeMs = nowMs,
+                        elapsedMs = 0L,
+                        peakAccelPowerW = pwr
+                    )
+                }
+            }
+            SprintPhase.RUNNING -> {
+                if (spd <= 2.5) {
+                    prev.copy(phase = SprintPhase.ARMED, startTimeMs = 0L, elapsedMs = 0L, peakAccelPowerW = 0.0)
+                } else {
+                    val elapsed = (nowMs - prev.startTimeMs).coerceAtLeast(0L)
+                    val peak = max(prev.peakAccelPowerW, pwr)
+                    when {
+                        elapsed > 45_000L -> prev.copy(
+                            phase = SprintPhase.IDLE,
+                            startTimeMs = 0L,
+                            elapsedMs = 0L
+                        )
+                        spd >= targetSpeedKmh -> {
+                            if (elapsed >= 500L) {
+                                val nextBest = prev.bestZeroTo50Ms?.let { min(it, elapsed) } ?: elapsed
+                                prev.copy(
+                                    phase = SprintPhase.COMPLETED,
+                                    elapsedMs = elapsed,
+                                    lastZeroTo50Ms = elapsed,
+                                    bestZeroTo50Ms = nextBest,
+                                    peakAccelPowerW = peak
+                                )
+                            } else {
+                                prev.copy(phase = SprintPhase.IDLE, startTimeMs = 0L, elapsedMs = 0L)
+                            }
+                        }
+                        else -> prev.copy(elapsedMs = elapsed, peakAccelPowerW = peak)
+                    }
+                }
+            }
+            SprintPhase.COMPLETED -> {
+                if (spd <= 2.5) {
+                    prev.copy(phase = SprintPhase.ARMED, startTimeMs = 0L, elapsedMs = 0L)
+                } else {
+                    prev
+                }
+            }
+        }
     }
 }

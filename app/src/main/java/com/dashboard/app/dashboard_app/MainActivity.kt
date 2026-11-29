@@ -510,6 +510,7 @@ private fun DashboardRootApp(
                     viewModel.updateSettings(state.settings.copy(cockpitLayout = layout))
                 },
                 onSetWakelock = { viewModel.setWakelock(it) },
+                onResetSprintTimer = { viewModel.resetSprintTimer() },
                 onClose = { navController.popBackStack() }
             )
         }

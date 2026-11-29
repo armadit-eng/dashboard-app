@@ -693,6 +693,24 @@ fun NavigationScreen(
                     }
                 }
                 item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Radius Jangkauan Baterai")
+                            Text("Tampilkan cincin aman 75% & batas jarak tempuh EV", fontSize = 12.sp, color = c.textMuted)
+                        }
+                        Switch(
+                            checked = state.settings.showRangeCircleOnMap,
+                            onCheckedChange = {
+                                onUpdateSettings(state.settings.copy(showRangeCircleOnMap = it))
+                            },
+                            modifier = Modifier.testTag("range_ring_switch")
+                        )
+                    }
+                }
+                item {
                     OfflineMapSection(
                         styleOption = style,
                         cartoApiKey = state.settings.cartoApiKey,
@@ -1272,6 +1290,8 @@ fun NavigationScreen(
             selectedPin = tappedPlace?.point,
             highlightCursorPoint = scrubPoint,
             highlightedHillPoints = highlightedHillPts,
+            rangeKm = state.effective.rangeKm,
+            showRangeCircle = state.settings.showRangeCircleOnMap,
             onMapPanZoom = { newCenter, newZoom ->
                 followRider = false
                 mapCenter = newCenter
@@ -1562,7 +1582,7 @@ fun NavigationScreen(
                         color = c.surfaceCard.copy(alpha = 0.94f),
                         border = BorderStroke(1.dp, c.borderSubtle),
                         modifier = Modifier
-                            .height(38.dp)
+                            .height(48.dp)
                             .clip(CircleShape)
                             .clickable { showMultiStopSheet = true }
                             .testTag("quick_trip_planner_chip")
@@ -1574,6 +1594,39 @@ fun NavigationScreen(
                             Icon(Icons.Rounded.Route, contentDescription = null, tint = c.accentSecondary, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text("Trip Planner", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    val ringOn = state.settings.showRangeCircleOnMap
+                    val ringKm = state.effective.rangeKm?.roundToInt()
+                    Surface(
+                        shape = CircleShape,
+                        color = if (ringOn) c.accent.copy(alpha = 0.16f) else c.surfaceCard.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, if (ringOn) c.accent else c.borderSubtle),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                onUpdateSettings(state.settings.copy(showRangeCircleOnMap = !ringOn))
+                            }
+                            .testTag("quick_range_ring_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.GpsFixed,
+                                contentDescription = "Radius Jangkauan Baterai",
+                                tint = if (ringOn) c.accent else c.textMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (ringOn && ringKm != null) "Radius ${ringKm}km" else "Radius Jangkauan",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (ringOn) c.accent else Color.Unspecified
+                            )
                         }
                     }
                 }

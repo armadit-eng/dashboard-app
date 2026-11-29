@@ -32,6 +32,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -39,7 +41,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,10 +58,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.dashboard.app.dashboard_app.model.SprintPhase
 import com.dashboard.app.dashboard_app.ui.components.EnergyFlowBar
 import com.dashboard.app.dashboard_app.ui.components.SpeedoGauge
 import com.dashboard.app.dashboard_app.ui.theme.LocalCockpitColors
 import com.dashboard.app.dashboard_app.viewmodel.DashboardUiState
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -64,6 +72,7 @@ fun RidingCockpitScreen(
     state: DashboardUiState,
     onUpdateLayout: (String) -> Unit,
     onSetWakelock: (Boolean) -> Unit,
+    onResetSprintTimer: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val c = LocalCockpitColors.current
@@ -91,6 +100,21 @@ fun RidingCockpitScreen(
             if (!state.isNavigating) {
                 onSetWakelock(false)
             }
+        }
+    }
+
+    val sprint = state.sprintTimer
+    var liveSprintMs by remember(sprint.phase, sprint.startTimeMs) {
+        mutableLongStateOf(sprint.elapsedMs)
+    }
+    LaunchedEffect(sprint.phase, sprint.startTimeMs) {
+        if (sprint.phase == SprintPhase.RUNNING) {
+            while (true) {
+                liveSprintMs = (System.currentTimeMillis() - sprint.startTimeMs).coerceAtLeast(0L)
+                delay(80L)
+            }
+        } else {
+            liveSprintMs = sprint.elapsedMs
         }
     }
 
@@ -286,18 +310,87 @@ fun RidingCockpitScreen(
 
                 if (!compact) {
                     Spacer(Modifier.height(10.dp))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF101722),
+                        border = BorderStroke(
+                            1.dp,
+                            if (sprint.phase == SprintPhase.RUNNING) c.warning else Color(0xFF1F2B3B)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Speed,
+                                contentDescription = null,
+                                tint = if (sprint.phase == SprintPhase.RUNNING) c.warning else c.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                val sprintTitle = when (sprint.phase) {
+                                    SprintPhase.RUNNING -> "SPRINT 0–50: ${String.format(Locale.US, "%.1f", liveSprintMs / 1000.0)} dtk"
+                                    SprintPhase.COMPLETED -> "0–50 km/h: ${String.format(Locale.US, "%.2f", (sprint.lastZeroTo50Ms ?: 0L) / 1000.0)} dtk"
+                                    SprintPhase.ARMED -> "0–50 km/h: Siap di 0 km/h"
+                                    SprintPhase.IDLE -> "0–50 km/h: Berhenti dulu untuk arm"
+                                }
+                                Text(
+                                    text = sprintTitle,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (sprint.phase == SprintPhase.RUNNING) c.warning else Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val bestStr = sprint.bestZeroTo50Ms?.let {
+                                    "Best ${String.format(Locale.US, "%.2f", it / 1000.0)}s"
+                                } ?: "Peak ${state.liveTrip.maxPowerW.roundToInt()}W"
+                                val effStr = if (state.liveTrip.distanceKm > 0.05) {
+                                    "${String.format(Locale.US, "%.1f", state.liveTrip.netWhPerKm)} Wh/km"
+                                } else {
+                                    "Target ${eff.blendedWhPerKm.roundToInt()} Wh/km"
+                                }
+                                Text(
+                                    text = "$bestStr • $effStr • Motor ${state.motorData.tempMotorC?.roundToInt()?.toString() ?: "—"}°C",
+                                    fontSize = 10.5.sp,
+                                    color = c.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = onResetSprintTimer,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("reset_sprint_timer_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = "Reset Timer Sprint",
+                                    tint = c.textMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            "Motor: ${state.motorData.tempMotorC?.roundToInt()?.toString() ?: "—"}°C • Inverter: ${state.motorData.tempInverterC?.roundToInt()?.toString() ?: "—"}°C",
-                            fontSize = 12.sp,
+                            "Inverter: ${state.motorData.tempInverterC?.roundToInt()?.toString() ?: "—"}°C • Regen: +${state.liveTrip.regenWh.roundToInt()} Wh",
+                            fontSize = 11.5.sp,
                             color = c.textMuted
                         )
                         Text(
                             "ODO: ${eff.odoKm?.roundToInt()?.toString() ?: "—"} km",
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             color = c.textMuted
                         )
                     }

@@ -104,7 +104,8 @@ data class AppSettings(
     val showElevationInPreview: Boolean = true,
     val customSpkluFeedUrl: String = DEFAULT_MOLIS_MAPS_LIST_URL,
     val molisCommunityEnabled: Boolean = true,
-    val offlineModeOnly: Boolean = false
+    val offlineModeOnly: Boolean = false,
+    val showRangeCircleOnMap: Boolean = true
 ) {
     val batteryPriority: BatterySourcePriority
         get() = BatterySourcePriority.fromId(batteryPriorityId)
@@ -257,3 +258,34 @@ data class ParkedLocation(
     val label: String,
     val timestampMs: Long
 )
+
+data class ChargingSummary(
+    val sessionCount: Int = 0,
+    val totalEnergyKwh: Double = 0.0,
+    val totalDurationMin: Int = 0,
+    val estimatedCostRp: Int = 0,
+    val avgPowerW: Double = 0.0
+)
+
+data class TripTrackSegment(
+    val x0: Float,
+    val y0: Float,
+    val x1: Float,
+    val y1: Float,
+    val speedKmh: Double,
+    val powerW: Double,
+    val isRegen: Boolean,
+    val sampleIndex: Int? = null
+)
+
+data class TripReplayAnalysis(
+    val segments: List<TripTrackSegment> = emptyList(),
+    val samplePositions: List<Pair<Float, Float>> = emptyList(),
+    val minAltM: Double? = null,
+    val maxAltM: Double? = null,
+    val elevGainM: Double = 0.0,
+    val avgPowerW: Double = 0.0,
+    val peakPowerW: Double = 0.0,
+    val socDropPct: Double? = null
+)
+

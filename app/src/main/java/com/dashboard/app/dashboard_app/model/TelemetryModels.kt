@@ -345,3 +345,15 @@ data class SerialLogEntry(
     val message: String,
     val isError: Boolean = false
 )
+
+enum class SprintPhase { IDLE, ARMED, RUNNING, COMPLETED }
+
+data class SprintTimerState(
+    val phase: SprintPhase = SprintPhase.IDLE,
+    val startTimeMs: Long = 0L,
+    val elapsedMs: Long = 0L,
+    val lastZeroTo50Ms: Long? = null,
+    val bestZeroTo50Ms: Long? = null,
+    val peakAccelPowerW: Double = 0.0
+)
+

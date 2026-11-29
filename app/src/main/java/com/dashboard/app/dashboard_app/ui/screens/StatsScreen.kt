@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.EvStation
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Tune
@@ -36,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +60,7 @@ import com.dashboard.app.dashboard_app.model.TripRecord
 import com.dashboard.app.dashboard_app.ui.components.ChartSeries
 import com.dashboard.app.dashboard_app.ui.components.CockpitCard
 import com.dashboard.app.dashboard_app.ui.components.MultiSeriesChart
+import com.dashboard.app.dashboard_app.ui.components.TripReplayCard
 import com.dashboard.app.dashboard_app.ui.theme.LocalCockpitColors
 import com.dashboard.app.dashboard_app.viewmodel.DashboardUiState
 import java.text.SimpleDateFormat
@@ -86,11 +91,13 @@ fun StatsScreen(
     selectedTrip?.let { t ->
         ModalBottomSheet(
             onDismissRequest = { selectedTrip = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = c.surfaceCard
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
                 Text(
@@ -103,12 +110,16 @@ fun StatsScreen(
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    "Kecepatan maks ${t.maxSpeedKmh.roundToInt()} km/h • Rata-rata ${t.avgSpeedKmh.roundToInt()} km/h",
+                    "Kecepatan maks ${t.maxSpeedKmh.roundToInt()} km/h • Rata-rata ${t.avgSpeedKmh.roundToInt()} km/h • Regen +${t.regenWh.roundToInt()} Wh",
                     fontSize = 12.5.sp,
                     color = c.textMuted
                 )
+                if (t.pathPoints.size >= 2 || t.samples.size >= 2) {
+                    Spacer(Modifier.height(12.dp))
+                    TripReplayCard(trip = t)
+                }
                 if (t.samples.size >= 2) {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     MultiSeriesChart(
                         series = listOf(
                             ChartSeries("Speed", t.samples.map { it.speedKmh }, c.accent),
@@ -117,7 +128,7 @@ fun StatsScreen(
                         gridColor = c.borderSubtle,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(150.dp)
+                            .height(140.dp)
                     )
                 }
                 Spacer(Modifier.height(14.dp))
@@ -312,6 +323,66 @@ fun StatsScreen(
                         fontSize = 12.sp,
                         color = if (improved) c.accent else c.warning
                     )
+                }
+            }
+        }
+
+        // Charging Analytics Summary
+        item {
+            val chg = state.chargingSummary
+            CockpitCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.EvStation, contentDescription = null, tint = c.regen, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("ANALISIS PENGISIAN DAYA", style = MaterialTheme.typography.labelMedium, color = c.textMuted)
+                }
+                Spacer(Modifier.height(10.dp))
+                if (chg.sessionCount == 0) {
+                    Text(
+                        "Belum ada sesi charging tercatat. Sesi pengisian stasioner otomatis terekam saat charger terpasang.",
+                        fontSize = 12.5.sp,
+                        color = c.textMuted
+                    )
+                } else {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        KpiCol("Total Masuk", "${String.format(Locale.US, "%.2f", chg.totalEnergyKwh)} kWh", c.regen, Modifier.weight(1f))
+                        KpiCol("Estimasi Biaya", "Rp ${chg.estimatedCostRp}", c.accentSecondary, Modifier.weight(1f))
+                        KpiCol("Rata² Charger", "${chg.avgPowerW.roundToInt()} W", c.accent, Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "${chg.sessionCount} sesi • Total durasi ${chg.totalDurationMin} menit",
+                        fontSize = 11.5.sp,
+                        color = c.textMuted
+                    )
+                    if (state.chargingLogs.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        state.chargingLogs.take(3).forEach { log ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "${log.startSocPct.roundToInt()}% → ${log.endSocPct.roundToInt()}% (${log.locationLabel.ifBlank { "Charging" }})",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    "+${log.energyAddedWh.roundToInt()} Wh • ${log.durationMin}m",
+                                    fontSize = 12.sp,
+                                    color = c.regen,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

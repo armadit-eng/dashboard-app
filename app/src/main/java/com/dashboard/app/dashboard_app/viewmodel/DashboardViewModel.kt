@@ -21,6 +21,7 @@ import com.dashboard.app.dashboard_app.model.Battery2Data
 import com.dashboard.app.dashboard_app.model.BmsProtocol
 import com.dashboard.app.dashboard_app.model.CalibrationEntry
 import com.dashboard.app.dashboard_app.model.ChargingLogEntry
+import com.dashboard.app.dashboard_app.model.ChargingSummary
 import com.dashboard.app.dashboard_app.model.ConnectionStateX
 import com.dashboard.app.dashboard_app.model.ControllerProtocol
 import com.dashboard.app.dashboard_app.model.DEFAULT_MOLIS_MAPS_LIST_URL
@@ -48,6 +49,7 @@ import com.dashboard.app.dashboard_app.model.SavedPlace
 import com.dashboard.app.dashboard_app.model.SerialLogEntry
 import com.dashboard.app.dashboard_app.model.SohSample
 import com.dashboard.app.dashboard_app.model.SpkluStation
+import com.dashboard.app.dashboard_app.model.SprintTimerState
 import com.dashboard.app.dashboard_app.model.TelemetryPoint
 import com.dashboard.app.dashboard_app.model.TripRecord
 import com.dashboard.app.dashboard_app.model.TripSummaryCardData
@@ -144,7 +146,9 @@ data class DashboardUiState(
     val tripSummaryCard: TripSummaryCardData? = null,
     val personalRecords: PersonalRecords = PersonalRecords(),
     val efficiencyTrend: EfficiencyTrend? = null,
-    val dailyChallenge: DailyChallenge = DailyChallenge("Target Jarak Harian (10 km)", "0.0 / 10.0 km", 0.0, false)
+    val dailyChallenge: DailyChallenge = DailyChallenge("Target Jarak Harian (10 km)", "0.0 / 10.0 km", 0.0, false),
+    val sprintTimer: SprintTimerState = SprintTimerState(),
+    val chargingSummary: ChargingSummary = ChargingSummary()
 )
 
 class DashboardViewModel(application: Application) : AndroidViewModel(application) {
@@ -324,12 +328,21 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         val pr = TelemetryEngine.computePersonalRecords(tripHistory)
         val trend = TelemetryEngine.computeEfficiencyTrend(tripHistory)
         val challenge = TelemetryEngine.computeDailyChallenge(tripHistory)
+        val nextSprint = TelemetryEngine.updateSprintTimer(
+            prev = sprintTimer,
+            speedKmh = eff.speedKmh,
+            powerW = eff.combinedPowerW,
+            nowMs = System.currentTimeMillis()
+        )
+        val chgSummary = TelemetryEngine.summarizeChargingLogs(chargingLogs)
         return copy(
             effective = eff,
             badges = computedBadges,
             personalRecords = pr,
             efficiencyTrend = trend,
-            dailyChallenge = challenge
+            dailyChallenge = challenge,
+            sprintTimer = nextSprint,
+            chargingSummary = chgSummary
         )
     }
 
@@ -2054,6 +2067,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                 liveChartPoints = emptyList(),
                 tripBaselineArmed = parked
             ).recomputeDerived()
+        }
+    }
+
+    fun resetSprintTimer() {
+        _uiState.update {
+            it.copy(sprintTimer = SprintTimerState()).recomputeDerived()
         }
     }
 

@@ -9,6 +9,7 @@ import com.dashboard.app.dashboard_app.engine.TelemetryEngine
 import com.dashboard.app.dashboard_app.model.AppSettings
 import com.dashboard.app.dashboard_app.model.Battery2Data
 import com.dashboard.app.dashboard_app.model.BmsProtocol
+import com.dashboard.app.dashboard_app.model.ChargingLogEntry
 import com.dashboard.app.dashboard_app.model.ConnectionStateX
 import com.dashboard.app.dashboard_app.model.ControllerProtocol
 import com.dashboard.app.dashboard_app.model.Esp32Data
@@ -20,6 +21,9 @@ import com.dashboard.app.dashboard_app.model.MapStyleOption
 import com.dashboard.app.dashboard_app.model.MotorData
 import com.dashboard.app.dashboard_app.model.PlannedStop
 import com.dashboard.app.dashboard_app.model.RidingScoreState
+import com.dashboard.app.dashboard_app.model.SprintPhase
+import com.dashboard.app.dashboard_app.model.SprintTimerState
+import com.dashboard.app.dashboard_app.model.TelemetryPoint
 import com.dashboard.app.dashboard_app.model.TripRecord
 import com.dashboard.app.dashboard_app.service.RemoteApisService
 import com.dashboard.app.dashboard_app.service.SpkluImportParser
@@ -27,6 +31,7 @@ import com.dashboard.app.dashboard_app.service.TileCacheService
 import android.view.Surface
 import androidx.compose.ui.geometry.Offset
 import com.dashboard.app.dashboard_app.hardware.MotovlogMediaHelper
+import com.dashboard.app.dashboard_app.ui.components.MapRangeMath
 import com.dashboard.app.dashboard_app.ui.components.NfsRadarMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1251,5 +1256,90 @@ class TelemetryAndPhysicsTest {
         assertTrue(clampedRim)
         assertEquals(-120f, rimPt.x, 0.1f)
         assertEquals(0f, rimPt.y, 0.1f)
+    }
+
+    @Test
+    fun computesMercatorRangeCirclePixelsCorrectly() {
+        assertEquals(0f, MapRangeMath.kmToMapPixels(0.0, -6.2, 14.0, 256.0), 0.001f)
+        val rZ14 = MapRangeMath.kmToMapPixels(10.0, 0.0, 14.0, 256.0)
+        val rZ15 = MapRangeMath.kmToMapPixels(10.0, 0.0, 15.0, 256.0)
+        assertEquals(rZ14 * 2f, rZ15, 0.05f)
+
+        val rLat60 = MapRangeMath.kmToMapPixels(10.0, 60.0, 14.0, 256.0)
+        assertEquals(rZ14 * 2f, rLat60, 0.5f)
+    }
+
+    @Test
+    fun summarizesChargingLogsAndTripReplayTrack() {
+        val summary = TelemetryEngine.summarizeChargingLogs(
+            listOf(
+                ChargingLogEntry("c1", 1000L, 20.0, 80.0, 900.0, 90, 600.0, "Rumah"),
+                ChargingLogEntry("c2", 2000L, 40.0, 90.0, 750.0, 60, 750.0, "SPKLU")
+            ),
+            tariffRpPerKwh = 1500.0
+        )
+        assertEquals(2, summary.sessionCount)
+        assertEquals(1.65, summary.totalEnergyKwh, 0.001)
+        assertEquals(150, summary.totalDurationMin)
+        assertEquals(2475, summary.estimatedCostRp)
+        assertEquals(660.0, summary.avgPowerW, 0.1)
+
+        val trip = TripRecord(
+            id = "t1",
+            startTimeMs = 1000L,
+            endTimeMs = 5000L,
+            distanceKm = 3.2,
+            energyWh = 90.0,
+            regenWh = 8.0,
+            maxSpeedKmh = 62.0,
+            avgSpeedKmh = 38.0,
+            maxPowerW = 2400.0,
+            samples = listOf(
+                TelemetryPoint(1000L, 12.0, 20.0, 500.0, 90.0, 76.0, -7.0, 32.0, -6.200, 106.800, 15.0),
+                TelemetryPoint(2000L, 42.0, 60.0, 1800.0, 89.0, 75.0, -24.0, 33.0, -6.198, 106.802, 25.0),
+                TelemetryPoint(3000L, 60.0, 85.0, -240.0, 88.2, 76.5, 3.1, 34.0, -6.196, 106.804, 21.0)
+            )
+        )
+        val replay = TelemetryEngine.buildTripReplayAnalysis(trip)
+        assertEquals(2, replay.segments.size)
+        assertEquals(3, replay.samplePositions.size)
+        assertFalse(replay.segments[0].isRegen)
+        assertTrue(replay.segments[1].isRegen)
+        assertEquals(10.0, replay.elevGainM, 0.1)
+        assertEquals(1.8, replay.socDropPct!!, 0.05)
+        assertEquals(2400.0, replay.peakPowerW, 0.1)
+    }
+
+    @Test
+    fun tracksZeroToFiftySprintTimerStateMachine() {
+        var st = SprintTimerState()
+        // Mid-ride opening stays IDLE until bike stops
+        st = TelemetryEngine.updateSprintTimer(st, 25.0, 900.0, 1000L)
+        assertEquals(SprintPhase.IDLE, st.phase)
+
+        // Stop -> ARMED
+        st = TelemetryEngine.updateSprintTimer(st, 0.0, 0.0, 2000L)
+        assertEquals(SprintPhase.ARMED, st.phase)
+
+        // Launch -> RUNNING
+        st = TelemetryEngine.updateSprintTimer(st, 6.0, 1400.0, 2500L)
+        assertEquals(SprintPhase.RUNNING, st.phase)
+
+        // Mid sprint updates elapsed & peak power
+        st = TelemetryEngine.updateSprintTimer(st, 34.0, 2900.0, 5200L)
+        assertEquals(SprintPhase.RUNNING, st.phase)
+        assertEquals(2700L, st.elapsedMs)
+        assertEquals(2900.0, st.peakAccelPowerW, 0.1)
+
+        // Reach 50 km/h -> COMPLETED (4.60s)
+        st = TelemetryEngine.updateSprintTimer(st, 51.2, 2600.0, 7100L)
+        assertEquals(SprintPhase.COMPLETED, st.phase)
+        assertEquals(4600L, st.lastZeroTo50Ms)
+        assertEquals(4600L, st.bestZeroTo50Ms)
+
+        // Stop again -> re-arms while preserving best time
+        st = TelemetryEngine.updateSprintTimer(st, 0.5, 0.0, 12000L)
+        assertEquals(SprintPhase.ARMED, st.phase)
+        assertEquals(4600L, st.bestZeroTo50Ms)
     }
 }

@@ -54,6 +54,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -107,6 +108,24 @@ private fun worldYToLat(wy: Double): Double {
     return ((180.0 / PI) * atan(sinh(n))).coerceIn(-85.0, 85.0)
 }
 
+object MapRangeMath {
+    private const val EARTH_CIRCUMFERENCE_KM = 40_075.016686
+
+    fun kmToMapPixels(
+        distanceKm: Double,
+        latitudeDeg: Double,
+        zoom: Double,
+        baseTilePx: Double
+    ): Float {
+        if (distanceKm <= 0.0 || baseTilePx <= 0.0) return 0f
+        val latRad = latitudeDeg.coerceIn(-85.0, 85.0) * PI / 180.0
+        val cosLat = cos(latRad).coerceAtLeast(0.05)
+        val worldPx = baseTilePx * 2.0.pow(zoom)
+        val pxPerKm = worldPx / (EARTH_CIRCUMFERENCE_KM * cosLat)
+        return (distanceKm * pxPerKm).toFloat()
+    }
+}
+
 @Composable
 fun SlippyMapView(
     center: GeoPointX,
@@ -124,6 +143,8 @@ fun SlippyMapView(
     selectedPin: GeoPointX? = null,
     highlightCursorPoint: GeoPointX? = null,
     highlightedHillPoints: List<GeoPointX> = emptyList(),
+    rangeKm: Double? = null,
+    showRangeCircle: Boolean = false,
     onMapPanZoom: (newCenter: GeoPointX, newZoom: Double) -> Unit,
     onMapTap: ((GeoPointX) -> Unit)? = null,
     onMapLongPress: (GeoPointX) -> Unit,
@@ -546,6 +567,40 @@ fun SlippyMapView(
                             }
                         }
                     }
+                }
+            }
+
+            // 1b. EV Battery Range Radius Circles (75% safe reserve + 100% max estimated range)
+            if (showRangeCircle && riderLocation != null && rangeKm != null && rangeKm > 0.2) {
+                val rangeCenter = geoToScreen(riderLocation)
+                val maxRadiusPx = MapRangeMath.kmToMapPixels(
+                    distanceKm = rangeKm,
+                    latitudeDeg = riderLocation.lat,
+                    zoom = clampedZoom,
+                    baseTilePx = baseTilePx
+                )
+                if (maxRadiusPx in 10f..4800f) {
+                    val safeRadiusPx = maxRadiusPx * 0.75f
+                    drawCircle(
+                        color = c.accent.copy(alpha = 0.06f),
+                        radius = safeRadiusPx,
+                        center = rangeCenter
+                    )
+                    drawCircle(
+                        color = c.accent.copy(alpha = 0.65f),
+                        radius = safeRadiusPx,
+                        center = rangeCenter,
+                        style = Stroke(width = 1.8.dp.toPx())
+                    )
+                    drawCircle(
+                        color = c.warning.copy(alpha = 0.75f),
+                        radius = maxRadiusPx,
+                        center = rangeCenter,
+                        style = Stroke(
+                            width = 2.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
+                        )
+                    )
                 }
             }
 
