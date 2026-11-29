@@ -1382,5 +1382,30 @@ class TelemetryAndPhysicsTest {
         assertEquals("https://example.com/app-release", parsedCustom.updateUrl)
 
         assertEquals("", AppUpdateService.sanitizeUpdateUrl("javascript:alert(1)"))
+
+        // Ensure null JSON fields from GitHub API never leak as literal "null"
+        val nullFieldsJson = """
+            {
+              "tag_name": "v1.4.0",
+              "name": null,
+              "body": null,
+              "versionCode": null
+            }
+        """.trimIndent()
+        val parsedNulls = AppUpdateService.parseUpdatePayload(nullFieldsJson, "https://github.com/armadit-eng/gesits-dashboard/releases")
+        assertNotNull(parsedNulls)
+        assertEquals("Versi 1.4.0", parsedNulls!!.releaseTitle)
+        assertEquals("", parsedNulls.changelog)
+        assertNull(parsedNulls.latestVersionCode)
+
+        // Ensure legacy AppSettings JSON from older app versions decodes cleanly with new defaults
+        val legacyJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; coerceInputValues = true }
+        val legacySettings = legacyJson.decodeFromString(
+            AppSettings.serializer(),
+            """{"riderName":"Lama","mapStyleId":"osm","unknownOldKey":123}"""
+        )
+        assertEquals("Lama", legacySettings.riderName)
+        assertTrue(legacySettings.showRangeCircleOnMap)
+        assertTrue(legacySettings.autoCheckAppUpdate)
     }
 }

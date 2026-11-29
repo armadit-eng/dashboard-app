@@ -4,6 +4,7 @@ import com.dashboard.app.dashboard_app.model.DEFAULT_APP_UPDATE_URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -72,12 +73,12 @@ object AppUpdateService {
     }
 
     private fun JsonObject.optString(key: String): String {
-        val prim = this[key] as? JsonPrimitive ?: return ""
+        val prim = (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull } ?: return ""
         return prim.content
     }
 
     private fun JsonObject.optPositiveInt(key: String): Int? {
-        val prim = this[key] as? JsonPrimitive ?: return null
+        val prim = (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull } ?: return null
         return prim.intOrNull?.takeIf { it > 0 }
     }
 

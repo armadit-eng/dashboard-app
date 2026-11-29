@@ -2161,15 +2161,17 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             ) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     val info = res.info
-                    val st = _uiState.value.settings
+                    val curState = _uiState.value
+                    val st = curState.settings
                     val now = System.currentTimeMillis()
                     val snoozedSameVersion = info.latestVersionName == st.snoozedUpdateVersion &&
                         (now - st.snoozedUpdateAtMs) < 12 * 3600_000L
+                    val canInterrupt = manual || (!snoozedSameVersion && !curState.isNavigating && !curState.isRideLocked)
                     _uiState.update {
                         it.copy(
                             isCheckingUpdate = false,
                             availableAppUpdate = info,
-                            showUpdateDialog = manual || !snoozedSameVersion,
+                            showUpdateDialog = canInterrupt,
                             updateCheckStatus = "Tersedia pembaruan v${info.latestVersionName}"
                         )
                     }

@@ -507,7 +507,12 @@ private fun DashboardRootApp(
             }
 
             val pendingUpdate = state.availableAppUpdate
-            if (state.showUpdateDialog && pendingUpdate != null) {
+            if (state.showUpdateDialog &&
+                pendingUpdate != null &&
+                !state.isRideLocked &&
+                !showDeviceSheet &&
+                state.tripSummaryCard == null
+            ) {
                 AppUpdateDialog(
                     currentVersion = BuildConfig.VERSION_NAME,
                     updateInfo = pendingUpdate,
