@@ -33,9 +33,11 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -68,9 +70,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
+import com.dashboard.app.dashboard_app.BuildConfig
 import com.dashboard.app.dashboard_app.model.AppSettings
 import com.dashboard.app.dashboard_app.model.ConnectionStateX
 import com.dashboard.app.dashboard_app.model.MatrixQueueItem
+import com.dashboard.app.dashboard_app.service.AppUpdateService
 import com.dashboard.app.dashboard_app.service.TileCacheService
 import com.dashboard.app.dashboard_app.ui.components.CockpitCard
 import com.dashboard.app.dashboard_app.ui.theme.LocalCockpitColors
@@ -97,6 +101,8 @@ fun GarageAccountScreen(
     onSendMatrixItemNow: (MatrixQueueItem) -> Unit,
     onDeleteMatrixItem: (String) -> Unit,
     onSendEsp1Command: (String) -> Unit,
+    onCheckAppUpdate: () -> Unit = {},
+    onOpenUpdateDialog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val c = LocalCockpitColors.current
@@ -610,6 +616,119 @@ fun GarageAccountScreen(
                         .testTag("garage_save_api_keys_button")
                 ) {
                     Text("Simpan API Key")
+                }
+            }
+        }
+
+        // App Updates
+        item {
+            var updateUrlDraft by remember(s.appUpdateCheckUrl) { mutableStateOf(s.appUpdateCheckUrl) }
+            CockpitCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("PEMBARUAN APLIKASI", style = MaterialTheme.typography.labelMedium, color = c.textMuted)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Versi terpasang: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp
+                )
+                state.availableAppUpdate?.let { upd ->
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = onOpenUpdateDialog,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("open_available_update_button")
+                    ) {
+                        Text("Pembaruan Tersedia: v${upd.latestVersionName} • Update")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Peringatan pembaruan otomatis", fontSize = 13.5.sp)
+                        Text("Cek versi baru saat aplikasi dibuka", fontSize = 11.5.sp, color = c.textMuted)
+                    }
+                    Switch(
+                        checked = s.autoCheckAppUpdate,
+                        onCheckedChange = { onUpdateSettings(s.copy(autoCheckAppUpdate = it)) },
+                        modifier = Modifier.testTag("auto_check_update_switch")
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = updateUrlDraft,
+                    onValueChange = { updateUrlDraft = it },
+                    label = { Text("URL Rilis / Manifest Update") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("update_feed_url_input")
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val clean = AppUpdateService.sanitizeUpdateUrl(updateUrlDraft)
+                            if (clean.isEmpty()) {
+                                onShowMessage("URL pembaruan harus diawali https:// atau http://")
+                            } else {
+                                onUpdateSettings(s.copy(appUpdateCheckUrl = clean))
+                                onShowMessage("URL sumber pembaruan tersimpan.")
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("save_update_url_button")
+                    ) {
+                        Text("Simpan URL")
+                    }
+                    Button(
+                        enabled = !state.isCheckingUpdate,
+                        onClick = {
+                            val clean = AppUpdateService.sanitizeUpdateUrl(updateUrlDraft)
+                            if (clean.isNotEmpty() && clean != s.appUpdateCheckUrl) {
+                                onUpdateSettings(s.copy(appUpdateCheckUrl = clean))
+                            }
+                            onCheckAppUpdate()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("check_app_update_button")
+                    ) {
+                        if (state.isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.Black
+                            )
+                        } else {
+                            Text("Cek Pembaruan")
+                        }
+                    }
+                }
+                state.updateCheckStatus?.let { statusMsg ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = statusMsg,
+                        fontSize = 12.sp,
+                        color = if (state.availableAppUpdate != null) c.accent else c.textMuted
+                    )
                 }
             }
         }

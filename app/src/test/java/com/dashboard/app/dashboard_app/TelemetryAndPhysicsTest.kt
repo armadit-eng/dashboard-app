@@ -25,6 +25,7 @@ import com.dashboard.app.dashboard_app.model.SprintPhase
 import com.dashboard.app.dashboard_app.model.SprintTimerState
 import com.dashboard.app.dashboard_app.model.TelemetryPoint
 import com.dashboard.app.dashboard_app.model.TripRecord
+import com.dashboard.app.dashboard_app.service.AppUpdateService
 import com.dashboard.app.dashboard_app.service.RemoteApisService
 import com.dashboard.app.dashboard_app.service.SpkluImportParser
 import com.dashboard.app.dashboard_app.service.TileCacheService
@@ -1341,5 +1342,45 @@ class TelemetryAndPhysicsTest {
         st = TelemetryEngine.updateSprintTimer(st, 0.5, 0.0, 12000L)
         assertEquals(SprintPhase.ARMED, st.phase)
         assertEquals(4600L, st.bestZeroTo50Ms)
+    }
+
+    @Test
+    fun parsesAndComparesAppUpdateVersions() {
+        assertTrue(AppUpdateService.isRemoteVersionNewer("1.0.0", 1, "v1.0.1", null))
+        assertTrue(AppUpdateService.isRemoteVersionNewer("1.0.0", 1, "1.2", null))
+        assertTrue(AppUpdateService.isRemoteVersionNewer("1.0.0", 1, "1.0.0", 2))
+        assertFalse(AppUpdateService.isRemoteVersionNewer("1.2.0", 2, "v1.1.9", null))
+        assertFalse(AppUpdateService.isRemoteVersionNewer("1.2.0", 2, "v1.2.0", 2))
+
+        val ghJson = """
+            {
+              "tag_name": "v1.3.0",
+              "name": "Rilis Radius Peta & Trip Replay",
+              "body": "- Radius jangkauan baterai\n- Peta replay trip",
+              "html_url": "https://github.com/armadit-eng/gesits-dashboard/releases/tag/v1.3.0"
+            }
+        """.trimIndent()
+        val parsedGh = AppUpdateService.parseUpdatePayload(ghJson, "https://example.com")
+        assertNotNull(parsedGh)
+        assertEquals("1.3.0", parsedGh!!.latestVersionName)
+        assertEquals("Rilis Radius Peta & Trip Replay", parsedGh.releaseTitle)
+        assertTrue(parsedGh.changelog.contains("Radius jangkauan"))
+        assertEquals("https://github.com/armadit-eng/gesits-dashboard/releases/tag/v1.3.0", parsedGh.updateUrl)
+
+        val customJson = """
+            {
+              "versionCode": 5,
+              "versionName": "1.5.0",
+              "changelog": "Perbaikan BLE Fardriver",
+              "updateUrl": "https://example.com/app-release"
+            }
+        """.trimIndent()
+        val parsedCustom = AppUpdateService.parseUpdatePayload(customJson, "https://fallback.com")
+        assertNotNull(parsedCustom)
+        assertEquals(5, parsedCustom!!.latestVersionCode)
+        assertEquals("1.5.0", parsedCustom.latestVersionName)
+        assertEquals("https://example.com/app-release", parsedCustom.updateUrl)
+
+        assertEquals("", AppUpdateService.sanitizeUpdateUrl("javascript:alert(1)"))
     }
 }

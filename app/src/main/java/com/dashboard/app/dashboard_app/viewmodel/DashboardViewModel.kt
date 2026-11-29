@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.dashboard.app.dashboard_app.BuildConfig
 import com.dashboard.app.dashboard_app.GesitsWidgetProvider
 import com.dashboard.app.dashboard_app.MidForegroundService
 import com.dashboard.app.dashboard_app.ScreenMirrorService
@@ -54,12 +55,15 @@ import com.dashboard.app.dashboard_app.model.TelemetryPoint
 import com.dashboard.app.dashboard_app.model.TripRecord
 import com.dashboard.app.dashboard_app.model.TripSummaryCardData
 import com.dashboard.app.dashboard_app.model.WeatherData
+import com.dashboard.app.dashboard_app.service.AppUpdateInfo
+import com.dashboard.app.dashboard_app.service.AppUpdateService
 import com.dashboard.app.dashboard_app.service.MidFrameRenderer
 import com.dashboard.app.dashboard_app.service.OfflineMapPackageService
 import com.dashboard.app.dashboard_app.service.PersistenceService
 import com.dashboard.app.dashboard_app.service.RemoteApisService
 import com.dashboard.app.dashboard_app.service.SpkluImportParser
 import com.dashboard.app.dashboard_app.service.TileCacheService
+import com.dashboard.app.dashboard_app.service.UpdateCheckResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -148,7 +152,11 @@ data class DashboardUiState(
     val efficiencyTrend: EfficiencyTrend? = null,
     val dailyChallenge: DailyChallenge = DailyChallenge("Target Jarak Harian (10 km)", "0.0 / 10.0 km", 0.0, false),
     val sprintTimer: SprintTimerState = SprintTimerState(),
-    val chargingSummary: ChargingSummary = ChargingSummary()
+    val chargingSummary: ChargingSummary = ChargingSummary(),
+    val availableAppUpdate: AppUpdateInfo? = null,
+    val showUpdateDialog: Boolean = false,
+    val isCheckingUpdate: Boolean = false,
+    val updateCheckStatus: String? = null
 )
 
 class DashboardViewModel(application: Application) : AndroidViewModel(application) {
@@ -273,6 +281,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
             if (settings.autoReconnect) {
                 attemptAutoReconnect()
+            }
+            if (settings.autoCheckAppUpdate && !settings.offlineModeOnly) {
+                checkAppUpdate(manual = false)
             }
         }
     }
@@ -2129,6 +2140,80 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setWakelock(enabled: Boolean) {
         _uiState.update { it.copy(wakelockActive = enabled) }
+    }
+
+    fun checkAppUpdate(manual: Boolean = true) {
+        val cur = _uiState.value
+        if (cur.isCheckingUpdate) return
+        val url = cur.settings.appUpdateCheckUrl
+        viewModelScope.launch {
+            if (manual) {
+                _uiState.update { it.copy(isCheckingUpdate = true, updateCheckStatus = "Memeriksa pembaruan…") }
+            } else {
+                _uiState.update { it.copy(isCheckingUpdate = true) }
+            }
+            when (
+                val res = AppUpdateService.checkForUpdate(
+                    feedUrl = url,
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                    currentVersionCode = BuildConfig.VERSION_CODE
+                )
+            ) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val info = res.info
+                    val st = _uiState.value.settings
+                    val now = System.currentTimeMillis()
+                    val snoozedSameVersion = info.latestVersionName == st.snoozedUpdateVersion &&
+                        (now - st.snoozedUpdateAtMs) < 12 * 3600_000L
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            availableAppUpdate = info,
+                            showUpdateDialog = manual || !snoozedSameVersion,
+                            updateCheckStatus = "Tersedia pembaruan v${info.latestVersionName}"
+                        )
+                    }
+                }
+                UpdateCheckResult.UpToDate -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            availableAppUpdate = null,
+                            showUpdateDialog = false,
+                            updateCheckStatus = if (manual) "Aplikasi sudah versi terbaru (v${BuildConfig.VERSION_NAME})." else null
+                        )
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            updateCheckStatus = if (manual) res.message else it.updateCheckStatus
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun postponeAppUpdate() {
+        val ver = _uiState.value.availableAppUpdate?.latestVersionName.orEmpty()
+        val updated = _uiState.value.settings.copy(
+            snoozedUpdateVersion = ver,
+            snoozedUpdateAtMs = System.currentTimeMillis()
+        )
+        _uiState.update { it.copy(showUpdateDialog = false, settings = updated) }
+        viewModelScope.launch { storage.saveSettings(updated) }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun reopenUpdateDialog() {
+        if (_uiState.value.availableAppUpdate != null) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+        }
     }
 
     fun handleSharedNavigationText(rawText: String, onMessage: (String) -> Unit = {}) {

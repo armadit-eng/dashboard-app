@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -33,7 +34,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Garage
@@ -52,6 +55,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -501,6 +505,24 @@ private fun DashboardRootApp(
                     onDismiss = { viewModel.dismissTripSummaryCard() }
                 )
             }
+
+            val pendingUpdate = state.availableAppUpdate
+            if (state.showUpdateDialog && pendingUpdate != null) {
+                AppUpdateDialog(
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    updateInfo = pendingUpdate,
+                    onUpdateNow = {
+                        viewModel.dismissUpdateDialog()
+                        val targetUri = Uri.parse(pendingUpdate.updateUrl)
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, targetUri))
+                        }.onFailure {
+                            launchShare(pendingUpdate.updateUrl, "Tautan Pembaruan Aplikasi")
+                        }
+                    },
+                    onLater = { viewModel.postponeAppUpdate() }
+                )
+            }
         }
 
         composable<RouteRidingCockpit> {
@@ -689,6 +711,8 @@ private fun MainTabContent(
                 onSendMatrixItemNow = { viewModel.sendMatrixItemNow(it) },
                 onDeleteMatrixItem = { viewModel.deleteMatrixItem(it) },
                 onSendEsp1Command = { viewModel.sendEspCommand(1, it) },
+                onCheckAppUpdate = { viewModel.checkAppUpdate(manual = true) },
+                onOpenUpdateDialog = { viewModel.reopenUpdateDialog() },
                 modifier = boundedMod
             )
         }
@@ -769,4 +793,74 @@ private fun TripSummaryStat(label: String, value: String) {
         Text(value, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
     }
 }
+
+@Composable
+private fun AppUpdateDialog(
+    currentVersion: String,
+    updateInfo: com.dashboard.app.dashboard_app.service.AppUpdateInfo,
+    onUpdateNow: () -> Unit,
+    onLater: () -> Unit
+) {
+    val c = LocalCockpitColors.current
+    AlertDialog(
+        onDismissRequest = onLater,
+        containerColor = c.surfaceCard,
+        title = {
+            Text("Pembaruan Tersedia", fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = c.accent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, c.accent.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "v$currentVersion → v${updateInfo.latestVersionName}",
+                        color = c.accent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+                if (updateInfo.releaseTitle.isNotBlank()) {
+                    Text(updateInfo.releaseTitle, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                }
+                Text(
+                    text = updateInfo.changelog.ifBlank {
+                        "Versi terbaru sudah siap dengan peningkatan performa, stabilitas, dan fitur berkendara."
+                    },
+                    fontSize = 12.5.sp,
+                    color = c.textMuted
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onUpdateNow,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("app_update_now_button")
+            ) {
+                Text("Update")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onLater,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("app_update_later_button")
+            ) {
+                Text("Nanti")
+            }
+        }
+    )
+}
+
 

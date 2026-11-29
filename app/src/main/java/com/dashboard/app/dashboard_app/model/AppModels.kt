@@ -25,6 +25,7 @@ data class MatrixQueueItem(
 )
 
 const val DEFAULT_MOLIS_MAPS_LIST_URL = "https://maps.app.goo.gl/mw42QYsxUhsfVeED9?g_st=ac"
+const val DEFAULT_APP_UPDATE_URL = "https://api.github.com/repos/armadit-eng/gesits-dashboard/releases/latest"
 
 @Serializable
 data class AppSettings(
@@ -105,7 +106,11 @@ data class AppSettings(
     val customSpkluFeedUrl: String = DEFAULT_MOLIS_MAPS_LIST_URL,
     val molisCommunityEnabled: Boolean = true,
     val offlineModeOnly: Boolean = false,
-    val showRangeCircleOnMap: Boolean = true
+    val showRangeCircleOnMap: Boolean = true,
+    val autoCheckAppUpdate: Boolean = true,
+    val appUpdateCheckUrl: String = DEFAULT_APP_UPDATE_URL,
+    val snoozedUpdateVersion: String = "",
+    val snoozedUpdateAtMs: Long = 0L
 ) {
     val batteryPriority: BatterySourcePriority
         get() = BatterySourcePriority.fromId(batteryPriorityId)
