@@ -25,7 +25,7 @@ data class MatrixQueueItem(
 )
 
 const val DEFAULT_MOLIS_MAPS_LIST_URL = "https://maps.app.goo.gl/mw42QYsxUhsfVeED9?g_st=ac"
-const val DEFAULT_APP_UPDATE_URL = "https://api.github.com/repos/armadit-eng/gesits-dashboard/releases/latest"
+const val DEFAULT_APP_UPDATE_URL = "https://api.github.com/repos/armadit-eng/dashboard-app/releases/latest"
 
 @Serializable
 data class AppSettings(

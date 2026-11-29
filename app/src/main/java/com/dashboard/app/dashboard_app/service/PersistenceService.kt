@@ -6,6 +6,7 @@ import com.dashboard.app.dashboard_app.R
 import com.dashboard.app.dashboard_app.model.AppSettings
 import com.dashboard.app.dashboard_app.model.CalibrationEntry
 import com.dashboard.app.dashboard_app.model.ChargingLogEntry
+import com.dashboard.app.dashboard_app.model.DEFAULT_APP_UPDATE_URL
 import com.dashboard.app.dashboard_app.model.FieldNotePin
 import com.dashboard.app.dashboard_app.model.MaintenanceLogEntry
 import com.dashboard.app.dashboard_app.model.MatrixQueueItem
@@ -74,11 +75,15 @@ class PersistenceService(private val context: Context) {
         if (raw.isNullOrBlank()) return@withContext AppSettings()
         try {
             val loaded = json.decodeFromString(AppSettings.serializer(), raw)
-            if (loaded.mapsSnapWidth == 240 && loaded.mapsSnapHeight == 180) {
+            var fixed = if (loaded.mapsSnapWidth == 240 && loaded.mapsSnapHeight == 180) {
                 loaded.copy(mapsSnapWidth = 350, mapsSnapHeight = 220)
             } else {
                 loaded
             }
+            if (fixed.appUpdateCheckUrl == "https://api.github.com/repos/armadit-eng/gesits-dashboard/releases/latest") {
+                fixed = fixed.copy(appUpdateCheckUrl = DEFAULT_APP_UPDATE_URL)
+            }
+            fixed
         } catch (_: Exception) {
             AppSettings()
         }

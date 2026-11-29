@@ -72,6 +72,19 @@ object AppUpdateService {
         }
     }
 
+    fun resolveApiFeedUrl(raw: String?): String {
+        val clean = sanitizeUpdateUrl(raw).ifBlank { DEFAULT_APP_UPDATE_URL }
+        val ghMatch = Regex("""^https?://(?:www\.)?github\.com/([^/]+)/([^/]+?)(?:\.git|/releases.*|/)?$""", RegexOption.IGNORE_CASE)
+            .find(clean)
+        return if (ghMatch != null) {
+            val owner = ghMatch.groupValues[1]
+            val repo = ghMatch.groupValues[2]
+            "https://api.github.com/repos/$owner/$repo/releases/latest"
+        } else {
+            clean
+        }
+    }
+
     private fun JsonObject.optString(key: String): String {
         val prim = (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull } ?: return ""
         return prim.content
@@ -110,7 +123,7 @@ object AppUpdateService {
                     .ifBlank { obj.optString("updateUrl") }
                     .ifBlank { obj.optString("url") }
                     .ifBlank { fallbackUrl }
-            ).ifBlank { "https://github.com/armadit-eng/gesits-dashboard/releases" }
+            ).ifBlank { "https://github.com/armadit-eng/dashboard-app/releases" }
 
             val published = obj.optString("published_at")
                 .ifBlank { obj.optString("releasedAt") }
@@ -137,7 +150,7 @@ object AppUpdateService {
         if (TileCacheService.offlineOnly) {
             return@withContext UpdateCheckResult.Error("Mode offline aktif.")
         }
-        val targetUrl = sanitizeUpdateUrl(feedUrl).ifBlank { DEFAULT_APP_UPDATE_URL }
+        val targetUrl = resolveApiFeedUrl(feedUrl)
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {

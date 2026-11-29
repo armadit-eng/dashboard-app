@@ -1357,7 +1357,7 @@ class TelemetryAndPhysicsTest {
               "tag_name": "v1.3.0",
               "name": "Rilis Radius Peta & Trip Replay",
               "body": "- Radius jangkauan baterai\n- Peta replay trip",
-              "html_url": "https://github.com/armadit-eng/gesits-dashboard/releases/tag/v1.3.0"
+              "html_url": "https://github.com/armadit-eng/dashboard-app/releases/tag/v1.3.0"
             }
         """.trimIndent()
         val parsedGh = AppUpdateService.parseUpdatePayload(ghJson, "https://example.com")
@@ -1365,7 +1365,7 @@ class TelemetryAndPhysicsTest {
         assertEquals("1.3.0", parsedGh!!.latestVersionName)
         assertEquals("Rilis Radius Peta & Trip Replay", parsedGh.releaseTitle)
         assertTrue(parsedGh.changelog.contains("Radius jangkauan"))
-        assertEquals("https://github.com/armadit-eng/gesits-dashboard/releases/tag/v1.3.0", parsedGh.updateUrl)
+        assertEquals("https://github.com/armadit-eng/dashboard-app/releases/tag/v1.3.0", parsedGh.updateUrl)
 
         val customJson = """
             {
@@ -1382,6 +1382,10 @@ class TelemetryAndPhysicsTest {
         assertEquals("https://example.com/app-release", parsedCustom.updateUrl)
 
         assertEquals("", AppUpdateService.sanitizeUpdateUrl("javascript:alert(1)"))
+        assertEquals(
+            "https://api.github.com/repos/armadit-eng/dashboard-app/releases/latest",
+            AppUpdateService.resolveApiFeedUrl("https://github.com/armadit-eng/dashboard-app")
+        )
 
         // Ensure null JSON fields from GitHub API never leak as literal "null"
         val nullFieldsJson = """
@@ -1392,7 +1396,7 @@ class TelemetryAndPhysicsTest {
               "versionCode": null
             }
         """.trimIndent()
-        val parsedNulls = AppUpdateService.parseUpdatePayload(nullFieldsJson, "https://github.com/armadit-eng/gesits-dashboard/releases")
+        val parsedNulls = AppUpdateService.parseUpdatePayload(nullFieldsJson, "https://github.com/armadit-eng/dashboard-app/releases")
         assertNotNull(parsedNulls)
         assertEquals("Versi 1.4.0", parsedNulls!!.releaseTitle)
         assertEquals("", parsedNulls.changelog)
