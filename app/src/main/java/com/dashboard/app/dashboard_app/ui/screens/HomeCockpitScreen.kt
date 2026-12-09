@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.ElectricMoped
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Navigation
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
@@ -111,6 +113,7 @@ fun HomeCockpitScreen(
     onToggleDevSim: (Boolean) -> Unit,
     onSendMotorAt: (String) -> Unit,
     onDismissIdleDrain: () -> Unit,
+    onToggleAvas: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val c = LocalCockpitColors.current
@@ -534,6 +537,76 @@ fun HomeCockpitScreen(
                         onClick = { onOpenTab(1) },
                         modifier = Modifier.weight(1f)
                     )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val konvoiActive = state.konvoiState.active
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onOpenTab(2) }
+                            .testTag("home_konvoi_status_chip"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (konvoiActive) Color(0xFF10B981).copy(alpha = 0.14f) else c.surfaceCard,
+                        border = BorderStroke(1.dp, if (konvoiActive) Color(0xFF10B981) else c.borderSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Groups,
+                                contentDescription = "Live Konvoi",
+                                tint = if (konvoiActive) Color(0xFF10B981) else c.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (konvoiActive) "Konvoi ${state.konvoiState.code} (${state.konvoiState.members.size})" else "Konvoi Live EMQX",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    val avasOn = state.settings.avasEnabled
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onToggleAvas(!avasOn) }
+                            .testTag("home_avas_toggle_chip"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (avasOn) c.accent.copy(alpha = 0.14f) else c.surfaceCard,
+                        border = BorderStroke(1.dp, if (avasOn) c.accent else c.borderSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.VolumeUp,
+                                contentDescription = "Toggle Suara AVAS",
+                                tint = if (avasOn) c.accent else c.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (avasOn) "Suara AVAS: ON" else "Suara AVAS: OFF",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 

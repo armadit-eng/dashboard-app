@@ -345,6 +345,8 @@ fun MotovlogCamScreen(
                     plannedStops = state.plannedStops,
                     spkluStations = allChargers,
                     breadcrumbPoints = gpsBreadcrumbs,
+                    konvoiMembers = state.konvoiState.members,
+                    konvoiKumpulPoint = state.konvoiState.kumpulPoint,
                     hasLocationPermission = hasLocationPermission,
                     compactSize = radarCompact,
                     expandedSize = radarExpandedSize,

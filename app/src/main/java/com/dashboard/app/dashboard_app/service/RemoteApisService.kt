@@ -259,59 +259,9 @@ object RemoteApisService {
             low.contains("share.google")
     }
 
-    suspend fun resolveGoogleMapsShortUrl(rawUrl: String): GeoPointX? = withContext(Dispatchers.IO) {
-        val urlMatch = Regex("""https?://\S+""").find(rawUrl.trim())?.value ?: return@withContext null
-        var current = urlMatch
-        try {
-            repeat(5) {
-                RoutePhysics.parseCoordinatesOrGoogleMapsUrl(current)?.let { return@withContext it }
-                var conn: HttpURLConnection? = null
-                try {
-                    conn = (URL(current).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        instanceFollowRedirects = false
-                        connectTimeout = 7_000
-                        readTimeout = 7_000
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
-                    }
-                    val code = conn.responseCode
-                    if (code in 300..399) {
-                        val loc = conn.getHeaderField("Location") ?: return@repeat
-                        current = if (loc.startsWith("/")) {
-                            val u = URL(current)
-                            "${u.protocol}://${u.host}$loc"
-                        } else loc
-                    } else if (code == HttpURLConnection.HTTP_OK) {
-                        val html = conn.inputStream.bufferedReader().use { it.readText() }.take(80_000)
-                        // Check !3dLAT!4dLNG, @LAT,LNG, center=LAT,LNG, or og:image coordinates
-                        val patterns = listOf(
-                            Regex("""!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)"""),
-                            Regex("""center=(-?\d{1,2}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)"""),
-                            Regex("""@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)"""),
-                            Regex(""""lat"\s*:\s*(-?\d{1,2}\.\d+)\s*,\s*"(?:lng|lon)"\s*:\s*(-?\d{1,3}\.\d+)""")
-                        )
-                        for (re in patterns) {
-                            val m = re.find(html)
-                            if (m != null) {
-                                val lat = m.groupValues[1].toDoubleOrNull()
-                                val lng = m.groupValues[2].toDoubleOrNull()
-                                if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
-                                    return@withContext GeoPointX(lat, lng)
-                                }
-                            }
-                        }
-                        return@withContext null
-                    } else {
-                        return@withContext null
-                    }
-                } finally {
-                    conn?.disconnect()
-                }
-            }
-            RoutePhysics.parseCoordinatesOrGoogleMapsUrl(current)
-        } catch (_: Exception) {
-            null
-        }
+    suspend fun resolveGoogleMapsShortUrl(rawUrl: String): GeoPointX? {
+        val res = OverpassAndMapsResolver.resolveMapsUrlDeep(rawUrl) ?: return null
+        return GeoPointX(res.lat, res.lng)
     }
 
     suspend fun searchPlaces(query: String): List<SavedPlace> = withContext(Dispatchers.IO) {
@@ -331,12 +281,15 @@ object RemoteApisService {
             )
         }
         if (isMapsShortUrl(trimmed)) {
-            val resolved = resolveGoogleMapsShortUrl(trimmed)
+            val resolved = OverpassAndMapsResolver.resolveMapsUrlDeep(trimmed)
             if (resolved != null) {
+                val placeName = resolved.label.ifBlank {
+                    "Lokasi Link Maps (${String.format(Locale.US, "%.5f", resolved.lat)}, ${String.format(Locale.US, "%.5f", resolved.lng)})"
+                }
                 return@withContext listOf(
                     SavedPlace(
                         id = "short_${resolved.lat}_${resolved.lng}",
-                        name = "Lokasi Link Maps (${String.format(Locale.US, "%.5f", resolved.lat)}, ${String.format(Locale.US, "%.5f", resolved.lng)})",
+                        name = placeName,
                         category = "Pin Link",
                         lat = resolved.lat,
                         lng = resolved.lng,

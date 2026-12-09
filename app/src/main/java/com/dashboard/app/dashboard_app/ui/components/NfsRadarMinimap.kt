@@ -79,6 +79,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dashboard.app.dashboard_app.engine.RoutePhysics
 import com.dashboard.app.dashboard_app.model.GeoPointX
+import com.dashboard.app.dashboard_app.model.KonvoiKumpulPoint
+import com.dashboard.app.dashboard_app.model.KonvoiMember
 import com.dashboard.app.dashboard_app.model.MapStyleOption
 import com.dashboard.app.dashboard_app.model.PlannedStop
 import com.dashboard.app.dashboard_app.model.SpkluStation
@@ -172,6 +174,8 @@ fun NfsRadarMinimap(
     plannedStops: List<PlannedStop> = emptyList(),
     spkluStations: List<SpkluStation> = emptyList(),
     breadcrumbPoints: List<GeoPointX> = emptyList(),
+    konvoiMembers: List<KonvoiMember> = emptyList(),
+    konvoiKumpulPoint: KonvoiKumpulPoint? = null,
     hasLocationPermission: Boolean = true,
     compactSize: Dp = 148.dp,
     expandedSize: Dp = 196.dp,
@@ -483,6 +487,32 @@ fun NfsRadarMinimap(
                                         center = blipCenter
                                     )
                                 }
+                            }
+
+                            // 5b. Live Konvoi member blips
+                            konvoiMembers.forEach { km ->
+                                val off = NfsRadarMath.geoToRadarOffsetPx(
+                                    GeoPointX(km.lat, km.lng),
+                                    riderLocation,
+                                    activeZoom,
+                                    baseTilePx
+                                )
+                                val p = Offset(cx + off.x, cy + off.y)
+                                val dotCol = if ((km.socPct ?: 100.0) <= 20.0) Color(0xFFEF4444) else nfsEmerald
+                                drawCircle(color = dotCol.copy(alpha = 0.4f), radius = 7.dp.toPx(), center = p)
+                                drawCircle(color = dotCol, radius = 3.8.dp.toPx(), center = p)
+                                drawCircle(color = Color.White, radius = 1.4.dp.toPx(), center = p)
+                            }
+                            if (konvoiKumpulPoint != null) {
+                                val off = NfsRadarMath.geoToRadarOffsetPx(
+                                    GeoPointX(konvoiKumpulPoint.lat, konvoiKumpulPoint.lng),
+                                    riderLocation,
+                                    activeZoom,
+                                    baseTilePx
+                                )
+                                val kp = Offset(cx + off.x, cy + off.y)
+                                drawCircle(color = Color(0x4DF59E0B), radius = 8.dp.toPx(), center = kp)
+                                drawCircle(color = Color(0xFFF59E0B), radius = 4.dp.toPx(), center = kp)
                             }
                         }
                     } else {

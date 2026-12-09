@@ -12,6 +12,7 @@ import com.dashboard.app.dashboard_app.model.MaintenanceLogEntry
 import com.dashboard.app.dashboard_app.model.MatrixQueueItem
 import com.dashboard.app.dashboard_app.model.NavRouteX
 import com.dashboard.app.dashboard_app.model.ParkedLocation
+import com.dashboard.app.dashboard_app.model.RoadHazard
 import com.dashboard.app.dashboard_app.model.SavedPlace
 import com.dashboard.app.dashboard_app.model.SohSample
 import com.dashboard.app.dashboard_app.model.SpkluStation
@@ -57,6 +58,7 @@ class PersistenceService(private val context: Context) {
         private const val K_CHARGE_FILE = "charge_logs.json"
         private const val K_SOH_FILE = "soh_history.json"
         private const val K_ROUTE_CACHE_FILE = "route_cache.json"
+        private const val K_HAZARDS_FILE = "community_hazards.json"
         private const val ROUTE_CACHE_TTL_MS = 7L * 24L * 3600L * 1000L
     }
 
@@ -218,6 +220,19 @@ class PersistenceService(private val context: Context) {
             .filter { it.key != key && (now - it.savedAtMs) < ROUTE_CACHE_TTL_MS }
         val next = (listOf(CachedRouteEntry(key = key, savedAtMs = now, route = route)) + prev).take(20)
         writeJsonList(K_ROUTE_CACHE_FILE, CachedRouteEntry.serializer(), next)
+    }
+
+    suspend fun loadCommunityHazards(): List<RoadHazard> {
+        val now = System.currentTimeMillis()
+        return readJsonList(K_HAZARDS_FILE, RoadHazard.serializer())
+            .filter { it.expMs > now }
+            .takeLast(80)
+    }
+
+    suspend fun saveCommunityHazards(list: List<RoadHazard>) {
+        val now = System.currentTimeMillis()
+        val valid = list.filter { it.expMs > now }.takeLast(80)
+        writeJsonList(K_HAZARDS_FILE, RoadHazard.serializer(), valid)
     }
 
     suspend fun copyPickedImage(uri: Uri): String? = withContext(Dispatchers.IO) {

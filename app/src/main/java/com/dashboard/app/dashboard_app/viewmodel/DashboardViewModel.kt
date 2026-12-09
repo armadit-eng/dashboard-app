@@ -18,6 +18,8 @@ import com.dashboard.app.dashboard_app.hardware.LocationAndTtsManager
 import com.dashboard.app.dashboard_app.hardware.NativeGpsFix
 import com.dashboard.app.dashboard_app.model.AppAlert
 import com.dashboard.app.dashboard_app.model.AppSettings
+import com.dashboard.app.dashboard_app.model.AvasPreset
+import com.dashboard.app.dashboard_app.model.AvasSpeedMode
 import com.dashboard.app.dashboard_app.model.Battery2Data
 import com.dashboard.app.dashboard_app.model.BmsProtocol
 import com.dashboard.app.dashboard_app.model.CalibrationEntry
@@ -25,6 +27,7 @@ import com.dashboard.app.dashboard_app.model.ChargingLogEntry
 import com.dashboard.app.dashboard_app.model.ChargingSummary
 import com.dashboard.app.dashboard_app.model.ConnectionStateX
 import com.dashboard.app.dashboard_app.model.ControllerProtocol
+import com.dashboard.app.dashboard_app.model.ConvoyWireCodec
 import com.dashboard.app.dashboard_app.model.DEFAULT_MOLIS_MAPS_LIST_URL
 import com.dashboard.app.dashboard_app.model.DailyChallenge
 import com.dashboard.app.dashboard_app.model.DiscoveredDeviceX
@@ -35,7 +38,12 @@ import com.dashboard.app.dashboard_app.model.FardriverData
 import com.dashboard.app.dashboard_app.model.FieldNotePin
 import com.dashboard.app.dashboard_app.model.GeoPointX
 import com.dashboard.app.dashboard_app.model.GpsState
+import com.dashboard.app.dashboard_app.model.HazardWireEvent
 import com.dashboard.app.dashboard_app.model.JkBmsData
+import com.dashboard.app.dashboard_app.model.KonvoiCtrlEvent
+import com.dashboard.app.dashboard_app.model.KonvoiKumpulPoint
+import com.dashboard.app.dashboard_app.model.KonvoiMember
+import com.dashboard.app.dashboard_app.model.KonvoiUiState
 import com.dashboard.app.dashboard_app.model.LiveTripMetrics
 import com.dashboard.app.dashboard_app.model.MaintenanceLogEntry
 import com.dashboard.app.dashboard_app.model.MatrixQueueItem
@@ -46,6 +54,10 @@ import com.dashboard.app.dashboard_app.model.PersonalRecords
 import com.dashboard.app.dashboard_app.model.PlannedStop
 import com.dashboard.app.dashboard_app.model.RiderBadge
 import com.dashboard.app.dashboard_app.model.RidingScoreState
+import com.dashboard.app.dashboard_app.model.RoadHazard
+import com.dashboard.app.dashboard_app.model.RoadHazardAlert
+import com.dashboard.app.dashboard_app.model.RoadHazardType
+import com.dashboard.app.dashboard_app.model.RoadSpeedLimitState
 import com.dashboard.app.dashboard_app.model.SavedPlace
 import com.dashboard.app.dashboard_app.model.SerialLogEntry
 import com.dashboard.app.dashboard_app.model.SohSample
@@ -57,13 +69,17 @@ import com.dashboard.app.dashboard_app.model.TripSummaryCardData
 import com.dashboard.app.dashboard_app.model.WeatherData
 import com.dashboard.app.dashboard_app.service.AppUpdateInfo
 import com.dashboard.app.dashboard_app.service.AppUpdateService
+import com.dashboard.app.dashboard_app.service.AvasSoundEngine
+import com.dashboard.app.dashboard_app.service.EmqxMqttClient
 import com.dashboard.app.dashboard_app.service.MidFrameRenderer
 import com.dashboard.app.dashboard_app.service.OfflineMapPackageService
+import com.dashboard.app.dashboard_app.service.OverpassAndMapsResolver
 import com.dashboard.app.dashboard_app.service.PersistenceService
 import com.dashboard.app.dashboard_app.service.RemoteApisService
 import com.dashboard.app.dashboard_app.service.SpkluImportParser
 import com.dashboard.app.dashboard_app.service.TileCacheService
 import com.dashboard.app.dashboard_app.service.UpdateCheckResult
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -156,7 +172,12 @@ data class DashboardUiState(
     val availableAppUpdate: AppUpdateInfo? = null,
     val showUpdateDialog: Boolean = false,
     val isCheckingUpdate: Boolean = false,
-    val updateCheckStatus: String? = null
+    val updateCheckStatus: String? = null,
+    val konvoiState: KonvoiUiState = KonvoiUiState(),
+    val roadHazards: List<RoadHazard> = emptyList(),
+    val activeHazardAlert: RoadHazardAlert? = null,
+    val speedLimitState: RoadSpeedLimitState = RoadSpeedLimitState(),
+    val avasTestActive: Boolean = false
 )
 
 class DashboardViewModel(application: Application) : AndroidViewModel(application) {
@@ -164,6 +185,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     private val btClassic = BtClassicManager(application)
     private val ble = BleGattManager(application)
     private val locationTts = LocationAndTtsManager(application)
+    private val mqttClient = EmqxMqttClient(viewModelScope)
+    private val avasEngine = AvasSoundEngine(viewModelScope)
 
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
@@ -197,11 +220,31 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     private var mapsStreamJob: Job? = null
     private var devSimJob: Job? = null
     private var routeCalcJob: Job? = null
+    private var konvoiPublishJob: Job? = null
     private var cachedCommunitySpklu: List<SpkluStation> = emptyList()
     private var lastSpkluDistOrigin: GeoPointX? = null
 
+    private val konvoiMembersMap = LinkedHashMap<String, KonvoiMember>()
+    private val konvoiLagWarnedMs = HashMap<String, Long>()
+    private val konvoiSocWarnedMs = HashMap<String, Long>()
+    private var subscribedKonvoiCode: String? = null
+
+    private val communityHazardsList = mutableListOf<RoadHazard>()
+    private var osmHazardsList: List<RoadHazard> = emptyList()
+    private var subscribedHazardGeohash: String? = null
+    private var lastHazardScanMs = 0L
+    private var lastHazardScanLoc: GeoPointX? = null
+    private var hazardScanInFlight = false
+    private val hazardAlertedMs = HashMap<String, Long>()
+
+    private var lastSpeedLimitQueryMs = 0L
+    private var lastSpeedLimitLoc: GeoPointX? = null
+    private var speedLimitInFlight = false
+    private var lastOverspeedWarnMs = 0L
+
     init {
         wireHardwareCallbacks()
+        wireMqttCallbacks()
         initialize()
     }
 
@@ -231,15 +274,36 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             }
             cachedCommunitySpklu = communitySpklu
 
-            TileCacheService.offlineOnly = settings.offlineModeOnly
-            syncProtocolConfigToHardware(settings)
-            ScreenMirrorService.overlayStripEnabled = settings.mirrorOverlayStrip
-            ScreenMirrorService.mirrorOffsetX = settings.mirrorOffsetX.coerceIn(0f, 1f)
-            ScreenMirrorService.mirrorOffsetY = settings.mirrorOffsetY.coerceIn(0f, 1f)
-            ScreenMirrorService.mirrorScalePct = settings.mirrorScalePct.coerceIn(35, 100)
+            val clientId = settings.konvoiClientId.ifBlank { ConvoyWireCodec.generateClientId() }
+            val resolvedSettings = if (settings.konvoiClientId.isBlank()) {
+                settings.copy(konvoiClientId = clientId).also { storage.saveSettings(it) }
+            } else settings
+
+            val loadedHazards = storage.loadCommunityHazards()
+            communityHazardsList.clear()
+            communityHazardsList.addAll(loadedHazards)
+
+            TileCacheService.offlineOnly = resolvedSettings.offlineModeOnly
+            syncProtocolConfigToHardware(resolvedSettings)
+            mqttClient.configure(
+                clientId = clientId,
+                customBrokerUrl = resolvedSettings.konvoiBrokerUrl,
+                username = resolvedSettings.konvoiBrokerUsername,
+                password = resolvedSettings.konvoiBrokerPassword
+            )
+            avasEngine.updateConfig(
+                enabled = resolvedSettings.avasEnabled,
+                preset = AvasPreset.fromId(resolvedSettings.avasPresetId),
+                speedMode = AvasSpeedMode.fromId(resolvedSettings.avasSpeedModeId),
+                volumePct = resolvedSettings.avasVolumePct
+            )
+            ScreenMirrorService.overlayStripEnabled = resolvedSettings.mirrorOverlayStrip
+            ScreenMirrorService.mirrorOffsetX = resolvedSettings.mirrorOffsetX.coerceIn(0f, 1f)
+            ScreenMirrorService.mirrorOffsetY = resolvedSettings.mirrorOffsetY.coerceIn(0f, 1f)
+            ScreenMirrorService.mirrorScalePct = resolvedSettings.mirrorScalePct.coerceIn(35, 100)
 
             val initOrigin = cachedGeo?.let { GeoPointX(it.lat, it.lng) }
-            val activeCommunity = if (settings.molisCommunityEnabled) {
+            val activeCommunity = if (resolvedSettings.molisCommunityEnabled) {
                 communitySpklu.map { s ->
                     val d = initOrigin?.let { RoutePhysics.haversineKm(it, GeoPointX(s.lat, s.lng)) }
                     if (d != null) s.copy(distanceKm = d) else s
@@ -257,8 +321,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                 } else cur.gpsState
 
                 cur.copy(
-                    settings = settings,
-                    jkData = cur.jkData.copy(protocolLabel = settings.bmsProtocol.shortLabel),
+                    settings = resolvedSettings,
+                    jkData = cur.jkData.copy(protocolLabel = resolvedSettings.bmsProtocol.shortLabel),
                     parkedLocation = parked,
                     tripHistory = trips,
                     savedPlaces = places,
@@ -271,7 +335,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                     chargingLogs = chargeLogs,
                     sohHistory = sohHist,
                     offlineRegions = regions,
-                    gpsState = gps
+                    gpsState = gps,
+                    konvoiState = cur.konvoiState.copy(
+                        clientId = clientId,
+                        riderName = resolvedSettings.konvoiRiderName.ifBlank { resolvedSettings.riderName },
+                        code = resolvedSettings.konvoiCode
+                    ),
+                    roadHazards = mergedHazardsList()
                 ).recomputeDerived()
             }
 
@@ -279,10 +349,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             startGpsAndWatchdog()
             refreshWeatherAndLocation()
 
-            if (settings.autoReconnect) {
+            if (resolvedSettings.autoReconnect) {
                 attemptAutoReconnect()
             }
-            if (settings.autoCheckAppUpdate && !settings.offlineModeOnly) {
+            if (resolvedSettings.autoCheckAppUpdate && !resolvedSettings.offlineModeOnly) {
                 checkAppUpdate(manual = false)
             }
         }
@@ -867,6 +937,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
 
+                avasEngine.updateTelemetry(eff.speedKmh ?: 0.0, eff.throttlePct)
+                val speedEval = evaluateSpeedLimitAndAlert(cur, eff.speedKmh ?: 0.0, now)
+                val hazardAlertEval = evaluateNearestHazardAlert(cur, now)
+                val konvoiEval = evaluateKonvoiHealthAlerts(cur, now)
+
                 _uiState.update { s ->
                     s.copy(
                         liveTrip = nextTrip,
@@ -876,7 +951,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                         tripBaselineArmed = nextArmed,
                         idleDrainWarningPct = nextIdleWarn,
                         tripSummaryCard = nextSummaryCard,
-                        spkluAheadKm = spkluAhead
+                        spkluAheadKm = spkluAhead,
+                        speedLimitState = speedEval,
+                        activeHazardAlert = hazardAlertEval,
+                        konvoiState = konvoiEval,
+                        avasTestActive = avasEngine.isTestActive(now)
                     ).recomputeDerived()
                 }
             }
@@ -949,6 +1028,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
         }
+
+        avasEngine.updateTelemetry(_uiState.value.effective.speedKmh ?: spdKmh, _uiState.value.effective.throttlePct)
+        maybeScanSpeedLimitAndHazards(gp, now)
     }
 
     fun refreshWeatherAndLocation(lat: Double? = null, lng: Double? = null) {
@@ -1278,6 +1360,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         TileCacheService.offlineOnly = enabled
         val next = _uiState.value.settings.copy(offlineModeOnly = enabled)
         updateSettings(next)
+        if (enabled) {
+            mqttClient.stop()
+        } else {
+            lastHazardScanMs = 0L
+            lastSpeedLimitQueryMs = 0L
+        }
         addLog("OFFLINE", if (enabled) "Mode navigasi FULL OFFLINE diaktifkan." else "Mode online+offline aktif.", false)
     }
 
@@ -2221,6 +2309,14 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     fun handleSharedNavigationText(rawText: String, onMessage: (String) -> Unit = {}) {
         val text = rawText.trim()
         if (text.isEmpty()) return
+        val extractedKonvoi = ConvoyWireCodec.extractCodeFromText(text)
+        if (extractedKonvoi != null &&
+            (text.contains("konvoi", ignoreCase = true) || text.length <= 10)
+        ) {
+            joinOrCreateKonvoi(extractedKonvoi)
+            onMessage("Bergabung ke Live Konvoi $extractedKonvoi via EMQX.")
+            return
+        }
         val direct = RoutePhysics.parseCoordinatesOrGoogleMapsUrl(text)
         if (direct != null) {
             setSingleDestination(
@@ -2269,18 +2365,19 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                     return@launch
                 }
             }
-            if (RemoteApisService.isMapsShortUrl(text)) {
-                val resolved = RemoteApisService.resolveGoogleMapsShortUrl(text)
+            if (RemoteApisService.isMapsShortUrl(text) || text.contains("google.com/maps", ignoreCase = true)) {
+                val resolved = OverpassAndMapsResolver.resolveMapsUrlDeep(text)
                 if (resolved != null) {
+                    val placeName = resolved.label.ifBlank { "Tujuan Link Maps" }
                     setSingleDestination(
                         PlannedStop(
                             id = "shared_${System.currentTimeMillis()}",
-                            label = "Tujuan Link Maps",
+                            label = placeName,
                             lat = resolved.lat,
                             lng = resolved.lng
                         )
                     )
-                    onMessage("Koordinat dari short-link Maps dimuat.")
+                    onMessage("Koordinat dimuat: $placeName")
                     return@launch
                 }
             }
@@ -2301,6 +2398,544 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
                 onMessage("Koordinat/lokasi dari tautan tidak dapat diparse.")
             }
         }
+    }
+
+    // ─── EMQX Live Konvoi, Road Speed Limit, Hazards & AVAS Engine ─────────────
+
+    private fun wireMqttCallbacks() {
+        viewModelScope.launch {
+            combine(mqttClient.connStatus, mqttClient.brokerLabel) { st, lbl -> st to lbl }
+                .collect { (st, lbl) ->
+                    _uiState.update { cur ->
+                        cur.copy(konvoiState = cur.konvoiState.copy(connStatus = st, brokerLabel = lbl))
+                    }
+                }
+        }
+        mqttClient.onMessage = { topic, payload ->
+            viewModelScope.launch {
+                handleMqttIncoming(topic, payload)
+            }
+        }
+    }
+
+    private suspend fun handleMqttIncoming(topic: String, payload: String) {
+        val cur = _uiState.value
+        val k = cur.konvoiState
+        if (topic.startsWith("gesits/v1/konvoi/") && k.active && k.code.isNotBlank()) {
+            val ctrlTopic = ConvoyWireCodec.ctrlTopic(k.code)
+            if (topic == ctrlTopic) {
+                when (val ev = ConvoyWireCodec.decodeCtrlJson(payload)) {
+                    is KonvoiCtrlEvent.Kumpul -> {
+                        val kp = ev.point
+                        val isSelf = kp.by == k.riderName
+                        _uiState.update { s ->
+                            s.copy(
+                                konvoiState = s.konvoiState.copy(
+                                    kumpulPoint = kp,
+                                    lastAlertMessage = if (isSelf) s.konvoiState.lastAlertMessage else "${kp.by} menandai Titik Kumpul"
+                                )
+                            )
+                        }
+                        if (!isSelf && cur.settings.voiceNavEnabled) {
+                            locationTts.speak("Titik kumpul konvoi ditandai oleh ${kp.by}.")
+                        }
+                    }
+                    is KonvoiCtrlEvent.Ping -> {
+                        val ping = ev.event
+                        val isSelf = ping.by == k.riderName
+                        _uiState.update { s ->
+                            s.copy(
+                                konvoiState = s.konvoiState.copy(
+                                    lastPing = ping,
+                                    lastAlertMessage = if (isSelf) s.konvoiState.lastAlertMessage else "${ping.by} mengajak kumpul sekarang!"
+                                )
+                            )
+                        }
+                        if (!isSelf && cur.settings.voiceNavEnabled) {
+                            locationTts.speak("${ping.by} mengajak kumpul konvoi sekarang.")
+                        }
+                    }
+                    null -> Unit
+                }
+                return
+            }
+            if (topic.startsWith("gesits/v1/konvoi/${k.code}/m/")) {
+                val decoded = ConvoyWireCodec.decodeMemberJson(payload, k.clientId) ?: return
+                val (memberId, member) = decoded
+                if (member == null) {
+                    konvoiMembersMap.remove(memberId)
+                } else {
+                    konvoiMembersMap[memberId] = member
+                }
+                pruneAndSyncKonvoiMembers()
+                return
+            }
+        }
+
+        if (topic.startsWith("gesits/v1/hazards/")) {
+            val ev = ConvoyWireCodec.decodeHazardJson(payload) ?: return
+            when (ev) {
+                is HazardWireEvent.Remove -> {
+                    communityHazardsList.removeAll { it.id == ev.id }
+                }
+                is HazardWireEvent.Upsert -> {
+                    val idx = communityHazardsList.indexOfFirst { it.id == ev.hazard.id }
+                    if (idx >= 0) communityHazardsList[idx] = ev.hazard else communityHazardsList.add(ev.hazard)
+                }
+            }
+            storage.saveCommunityHazards(communityHazardsList)
+            _uiState.update { it.copy(roadHazards = mergedHazardsList()) }
+        }
+    }
+
+    private fun pruneAndSyncKonvoiMembers() {
+        val now = System.currentTimeMillis()
+        val iter = konvoiMembersMap.iterator()
+        while (iter.hasNext()) {
+            if (now - iter.next().value.tsMs > 600_000L) iter.remove()
+        }
+        val list = konvoiMembersMap.values.sortedBy { it.name.lowercase(Locale.US) }
+        _uiState.update { cur ->
+            cur.copy(konvoiState = cur.konvoiState.copy(members = list))
+        }
+    }
+
+    private fun mergedHazardsList(): List<RoadHazard> {
+        val now = System.currentTimeMillis()
+        communityHazardsList.removeAll { it.expMs <= now }
+        return (communityHazardsList.takeLast(80) + osmHazardsList).distinctBy { it.id }
+    }
+
+    fun generateNewKonvoiCode(): String {
+        val code = ConvoyWireCodec.generateCode()
+        val updated = _uiState.value.settings.copy(konvoiCode = code)
+        updateSettings(updated)
+        _uiState.update { it.copy(konvoiState = it.konvoiState.copy(code = code)) }
+        if (_uiState.value.konvoiState.active) {
+            joinOrCreateKonvoi(code)
+        }
+        return code
+    }
+
+    fun updateKonvoiRiderAndBroker(
+        riderName: String,
+        brokerUrl: String,
+        username: String,
+        password: String
+    ) {
+        val cleanName = riderName.trim().ifBlank { "Rider EV" }.take(24)
+        val cur = _uiState.value
+        val updated = cur.settings.copy(
+            konvoiRiderName = cleanName,
+            konvoiBrokerUrl = brokerUrl.trim(),
+            konvoiBrokerUsername = username.trim(),
+            konvoiBrokerPassword = password
+        )
+        updateSettings(updated)
+        val cid = cur.konvoiState.clientId.ifBlank { ConvoyWireCodec.generateClientId() }
+        mqttClient.configure(cid, updated.konvoiBrokerUrl, updated.konvoiBrokerUsername, updated.konvoiBrokerPassword)
+        _uiState.update {
+            it.copy(konvoiState = it.konvoiState.copy(riderName = cleanName))
+        }
+        if (cur.konvoiState.active) {
+            publishOwnKonvoiPresence()
+        }
+    }
+
+    fun joinOrCreateKonvoi(rawCode: String? = null, riderNameOverride: String? = null) {
+        val cur = _uiState.value
+        val code = ConvoyWireCodec.normalizeCode(rawCode ?: cur.konvoiState.code).ifBlank {
+            ConvoyWireCodec.generateCode()
+        }
+        val riderName = (riderNameOverride ?: cur.konvoiState.riderName)
+            .trim()
+            .ifBlank { cur.settings.riderName }
+            .take(24)
+        val cid = cur.konvoiState.clientId.ifBlank { ConvoyWireCodec.generateClientId() }
+
+        subscribedKonvoiCode?.let { prev ->
+            if (prev != code) {
+                mqttClient.unsubscribe(ConvoyWireCodec.memberWildcardTopic(prev))
+                mqttClient.unsubscribe(ConvoyWireCodec.ctrlTopic(prev))
+                konvoiMembersMap.clear()
+            }
+        }
+        subscribedKonvoiCode = code
+        val updatedSettings = cur.settings.copy(
+            konvoiClientId = cid,
+            konvoiRiderName = riderName,
+            konvoiCode = code
+        )
+        updateSettings(updatedSettings)
+        mqttClient.configure(
+            cid,
+            updatedSettings.konvoiBrokerUrl,
+            updatedSettings.konvoiBrokerUsername,
+            updatedSettings.konvoiBrokerPassword
+        )
+        mqttClient.start()
+        mqttClient.subscribe(ConvoyWireCodec.memberWildcardTopic(code))
+        mqttClient.subscribe(ConvoyWireCodec.ctrlTopic(code))
+
+        _uiState.update {
+            it.copy(
+                konvoiState = it.konvoiState.copy(
+                    active = true,
+                    code = code,
+                    riderName = riderName,
+                    clientId = cid,
+                    members = konvoiMembersMap.values.toList(),
+                    kumpulPoint = if (it.konvoiState.code == code) it.konvoiState.kumpulPoint else null
+                )
+            )
+        }
+        publishOwnKonvoiPresence()
+        konvoiPublishJob?.cancel()
+        konvoiPublishJob = viewModelScope.launch {
+            while (isActive && _uiState.value.konvoiState.active) {
+                delay(4_000L)
+                publishOwnKonvoiPresence()
+                pruneAndSyncKonvoiMembers()
+            }
+        }
+    }
+
+    fun leaveKonvoi() {
+        konvoiPublishJob?.cancel()
+        konvoiPublishJob = null
+        val k = _uiState.value.konvoiState
+        val loc = _uiState.value.gpsState.location
+        if (k.code.isNotBlank() && loc != null) {
+            val byePayload = ConvoyWireCodec.encodeMemberJson(
+                clientId = k.clientId,
+                name = k.riderName,
+                lat = loc.lat,
+                lng = loc.lng,
+                speedKmh = 0.0,
+                socPct = _uiState.value.effective.combinedSocPct,
+                headingDeg = _uiState.value.gpsState.headingDeg ?: 0.0,
+                tsMs = System.currentTimeMillis(),
+                leaving = true
+            )
+            mqttClient.publish(ConvoyWireCodec.memberTopic(k.code, k.clientId), byePayload, retained = false)
+        }
+        subscribedKonvoiCode?.let { prev ->
+            mqttClient.unsubscribe(ConvoyWireCodec.memberWildcardTopic(prev))
+            mqttClient.unsubscribe(ConvoyWireCodec.ctrlTopic(prev))
+        }
+        subscribedKonvoiCode = null
+        konvoiMembersMap.clear()
+        _uiState.update {
+            it.copy(
+                konvoiState = it.konvoiState.copy(
+                    active = false,
+                    members = emptyList(),
+                    lastAlertMessage = null
+                )
+            )
+        }
+        if (subscribedHazardGeohash == null) {
+            mqttClient.stop()
+        }
+    }
+
+    private fun publishOwnKonvoiPresence() {
+        val cur = _uiState.value
+        val k = cur.konvoiState
+        val loc = cur.gpsState.location ?: return
+        if (!k.active || k.code.isBlank() || !mqttClient.isConnected()) return
+        val payload = ConvoyWireCodec.encodeMemberJson(
+            clientId = k.clientId,
+            name = k.riderName,
+            lat = loc.lat,
+            lng = loc.lng,
+            speedKmh = cur.effective.speedKmh ?: 0.0,
+            socPct = cur.effective.combinedSocPct,
+            headingDeg = cur.gpsState.headingDeg ?: 0.0,
+            tsMs = System.currentTimeMillis(),
+            leaving = false
+        )
+        mqttClient.publish(ConvoyWireCodec.memberTopic(k.code, k.clientId), payload, retained = false)
+    }
+
+    fun setKonvoiKumpulHere(): Boolean {
+        val cur = _uiState.value
+        val k = cur.konvoiState
+        val loc = cur.gpsState.location ?: return false
+        if (!k.active || k.code.isBlank()) return false
+        val kp = KonvoiKumpulPoint(
+            lat = loc.lat,
+            lng = loc.lng,
+            by = k.riderName,
+            tsMs = System.currentTimeMillis()
+        )
+        _uiState.update { it.copy(konvoiState = it.konvoiState.copy(kumpulPoint = kp)) }
+        mqttClient.publish(
+            ConvoyWireCodec.ctrlTopic(k.code),
+            ConvoyWireCodec.encodeKumpulJson(kp.lat, kp.lng, kp.by, kp.tsMs),
+            retained = true
+        )
+        return true
+    }
+
+    fun sendKonvoiPing(): Boolean {
+        val k = _uiState.value.konvoiState
+        if (!k.active || k.code.isBlank()) return false
+        mqttClient.publish(
+            ConvoyWireCodec.ctrlTopic(k.code),
+            ConvoyWireCodec.encodePingJson(k.riderName),
+            retained = false
+        )
+        return true
+    }
+
+    fun dismissKonvoiAlert() {
+        _uiState.update { it.copy(konvoiState = it.konvoiState.copy(lastAlertMessage = null)) }
+    }
+
+    private fun evaluateKonvoiHealthAlerts(cur: DashboardUiState, nowMs: Long): com.dashboard.app.dashboard_app.model.KonvoiUiState {
+        val k = cur.konvoiState
+        val loc = cur.gpsState.location
+        if (!k.active || loc == null || k.members.isEmpty()) return k
+        var nextAlert = k.lastAlertMessage
+        for (m in k.members) {
+            if (nowMs - m.tsMs > 90_000L) continue
+            val distM = RoutePhysics.haversineKm(loc, GeoPointX(m.lat, m.lng)) * 1000.0
+            if (distM > 1000.0 && nowMs - (konvoiLagWarnedMs[m.id] ?: 0L) > 180_000L) {
+                konvoiLagWarnedMs[m.id] = nowMs
+                val distKm = String.format(Locale.US, "%.1f", distM / 1000.0)
+                nextAlert = "Konvoi: ${m.name} tertinggal $distKm km"
+                if (cur.settings.voiceNavEnabled) {
+                    locationTts.speak("Perhatian konvoi, ${m.name} berjarak $distKm kilometer.")
+                }
+            }
+            val soc = m.socPct
+            if (soc != null && soc in 1.0..20.0 && nowMs - (konvoiSocWarnedMs[m.id] ?: 0L) > 300_000L) {
+                konvoiSocWarnedMs[m.id] = nowMs
+                nextAlert = "Baterai ${m.name} tersisa ${soc.roundToInt()}%"
+                if (cur.settings.voiceNavEnabled) {
+                    locationTts.speak("Perhatian konvoi, baterai ${m.name} tersisa ${soc.roundToInt()} persen.")
+                }
+            }
+        }
+        return if (nextAlert != k.lastAlertMessage) k.copy(lastAlertMessage = nextAlert) else k
+    }
+
+    private fun maybeScanSpeedLimitAndHazards(gp: GeoPointX, nowMs: Long) {
+        val cur = _uiState.value
+        if (TileCacheService.offlineOnly || cur.settings.offlineModeOnly) return
+
+        // Subscribe geohash4 hazards via shared EMQX broker
+        val gh4 = ConvoyWireCodec.encodeGeoHash4(gp.lat, gp.lng)
+        if (gh4 != subscribedHazardGeohash) {
+            subscribedHazardGeohash?.let { prev ->
+                mqttClient.unsubscribe(ConvoyWireCodec.hazardTopic(prev))
+            }
+            subscribedHazardGeohash = gh4
+            if (cur.settings.hazardAlertEnabled) {
+                mqttClient.start()
+                mqttClient.subscribe(ConvoyWireCodec.hazardTopic(gh4))
+            }
+        }
+
+        // OSM Speed Limit query (> 110m or >= 20s)
+        if (cur.settings.speedLimitAlertEnabled && !speedLimitInFlight) {
+            val movedM = lastSpeedLimitLoc?.let { RoutePhysics.haversineKm(it, gp) * 1000.0 } ?: 1e9
+            if (movedM >= 110.0 || nowMs - lastSpeedLimitQueryMs >= 20_000L) {
+                speedLimitInFlight = true
+                lastSpeedLimitQueryMs = nowMs
+                lastSpeedLimitLoc = gp
+                viewModelScope.launch {
+                    try {
+                        val res = OverpassAndMapsResolver.fetchRoadSpeedLimit(gp.lat, gp.lng)
+                        if (res != null) {
+                            _uiState.update { it.copy(speedLimitState = res) }
+                        }
+                    } finally {
+                        speedLimitInFlight = false
+                    }
+                }
+            }
+        }
+
+        // OSM Road Hazards scan (> 900m or >= 120s)
+        if (cur.settings.hazardAlertEnabled && !hazardScanInFlight) {
+            val movedM = lastHazardScanLoc?.let { RoutePhysics.haversineKm(it, gp) * 1000.0 } ?: 1e9
+            if (movedM >= 900.0 || nowMs - lastHazardScanMs >= 120_000L) {
+                hazardScanInFlight = true
+                lastHazardScanMs = nowMs
+                lastHazardScanLoc = gp
+                viewModelScope.launch {
+                    try {
+                        val found = OverpassAndMapsResolver.fetchOsmHazards(gp.lat, gp.lng)
+                        osmHazardsList = found
+                        _uiState.update { it.copy(roadHazards = mergedHazardsList()) }
+                    } finally {
+                        hazardScanInFlight = false
+                    }
+                }
+            }
+        }
+    }
+
+    private fun evaluateSpeedLimitAndAlert(cur: DashboardUiState, spdKmh: Double, nowMs: Long): RoadSpeedLimitState {
+        val base = cur.speedLimitState
+        val limit = base.limitKmh
+        if (!cur.settings.speedLimitAlertEnabled || limit == null) {
+            return base.copy(overspeed = false)
+        }
+        val over = spdKmh >= 12.0 && spdKmh > (limit + 5)
+        if (over && nowMs - lastOverspeedWarnMs > 45_000L) {
+            lastOverspeedWarnMs = nowMs
+            if (cur.isNavigating && cur.settings.voiceNavEnabled) {
+                locationTts.speak("Perhatian, batas kecepatan jalan $limit kilometer per jam.")
+            }
+        }
+        return base.copy(overspeed = over)
+    }
+
+    private fun evaluateNearestHazardAlert(cur: DashboardUiState, nowMs: Long): RoadHazardAlert? {
+        val loc = cur.gpsState.location ?: return null
+        if (!cur.settings.hazardAlertEnabled) return null
+        val hazards = cur.roadHazards
+        if (hazards.isEmpty()) return null
+
+        var nearest: RoadHazard? = null
+        var nearestDistM = Double.MAX_VALUE
+        val route = cur.activeRoute
+        if (cur.isNavigating && route != null && route.geometry.size >= 2) {
+            val geom = route.geometry
+            var nearestIdx = 0
+            var bestSelfD = Double.MAX_VALUE
+            geom.forEachIndexed { idx, p ->
+                val d = RoutePhysics.haversineKm(loc, p)
+                if (d < bestSelfD) {
+                    bestSelfD = d
+                    nearestIdx = idx
+                }
+            }
+            val aheadPts = mutableListOf<GeoPointX>()
+            var accM = 0.0
+            for (i in nearestIdx until geom.size) {
+                if (i > nearestIdx) accM += RoutePhysics.haversineKm(geom[i - 1], geom[i]) * 1000.0
+                if (accM > 500.0) break
+                aheadPts.add(geom[i])
+            }
+            for (h in hazards) {
+                val dDirect = RoutePhysics.haversineKm(loc, GeoPointX(h.lat, h.lng)) * 1000.0
+                if (dDirect > 450.0) continue
+                val onRoute = aheadPts.any { RoutePhysics.haversineKm(it, GeoPointX(h.lat, h.lng)) * 1000.0 <= 55.0 }
+                if (onRoute && dDirect < nearestDistM) {
+                    nearestDistM = dDirect
+                    nearest = h
+                }
+            }
+        } else {
+            for (h in hazards) {
+                val dDirect = RoutePhysics.haversineKm(loc, GeoPointX(h.lat, h.lng)) * 1000.0
+                if (dDirect <= 220.0 && dDirect < nearestDistM) {
+                    nearestDistM = dDirect
+                    nearest = h
+                }
+            }
+        }
+
+        val hit = nearest ?: return null
+        val prevAt = hazardAlertedMs[hit.id] ?: 0L
+        if (nowMs - prevAt > 600_000L) {
+            hazardAlertedMs[hit.id] = nowMs
+            val roundedM = ((nearestDistM / 10.0).roundToInt() * 10).coerceAtLeast(20)
+            if (cur.settings.voiceNavEnabled && (cur.isNavigating || hit.typeId == RoadHazardType.BANJIR.id)) {
+                locationTts.speak("Hati-hati, ${hit.hazardType.label} sekitar $roundedM meter di depan.")
+            }
+        }
+        return RoadHazardAlert(hit, nearestDistM)
+    }
+
+    fun submitHazardReport(type: RoadHazardType, note: String): Boolean {
+        val cur = _uiState.value
+        val loc = cur.gpsState.location ?: return false
+        val now = System.currentTimeMillis()
+        val item = RoadHazard(
+            id = "hz_${java.lang.Long.toString(now, 36)}_${((Math.random() * 46655).toInt()).toString(36)}",
+            typeId = type.id,
+            lat = loc.lat,
+            lng = loc.lng,
+            note = note.trim().take(60),
+            tsMs = now,
+            expMs = now + type.ttlMs,
+            by = cur.konvoiState.riderName.ifBlank { cur.settings.riderName },
+            src = "komunitas"
+        )
+        communityHazardsList.add(item)
+        _uiState.update { it.copy(roadHazards = mergedHazardsList()) }
+        viewModelScope.launch { storage.saveCommunityHazards(communityHazardsList) }
+        val gh4 = ConvoyWireCodec.encodeGeoHash4(loc.lat, loc.lng)
+        mqttClient.start()
+        mqttClient.subscribe(ConvoyWireCodec.hazardTopic(gh4))
+        mqttClient.publish(ConvoyWireCodec.hazardTopic(gh4), ConvoyWireCodec.encodeHazardJson(item), retained = false)
+        return true
+    }
+
+    fun removeCommunityHazard(hazardId: String) {
+        val target = communityHazardsList.firstOrNull { it.id == hazardId }
+        communityHazardsList.removeAll { it.id == hazardId }
+        _uiState.update { it.copy(roadHazards = mergedHazardsList()) }
+        viewModelScope.launch { storage.saveCommunityHazards(communityHazardsList) }
+        if (target != null && mqttClient.isConnected()) {
+            val gh4 = ConvoyWireCodec.encodeGeoHash4(target.lat, target.lng)
+            mqttClient.publish(ConvoyWireCodec.hazardTopic(gh4), ConvoyWireCodec.encodeRemoveHazardJson(hazardId), retained = false)
+        }
+    }
+
+    fun setAvasEnabled(enabled: Boolean) {
+        val s = _uiState.value.settings.copy(avasEnabled = enabled)
+        updateSettings(s)
+        avasEngine.updateConfig(
+            enabled = enabled,
+            preset = AvasPreset.fromId(s.avasPresetId),
+            speedMode = AvasSpeedMode.fromId(s.avasSpeedModeId),
+            volumePct = s.avasVolumePct
+        )
+    }
+
+    fun setAvasPreset(preset: AvasPreset) {
+        val s = _uiState.value.settings.copy(avasPresetId = preset.id)
+        updateSettings(s)
+        avasEngine.updateConfig(
+            enabled = s.avasEnabled,
+            preset = preset,
+            speedMode = AvasSpeedMode.fromId(s.avasSpeedModeId),
+            volumePct = s.avasVolumePct
+        )
+    }
+
+    fun setAvasSpeedMode(mode: AvasSpeedMode) {
+        val s = _uiState.value.settings.copy(avasSpeedModeId = mode.id)
+        updateSettings(s)
+        avasEngine.updateConfig(
+            enabled = s.avasEnabled,
+            preset = AvasPreset.fromId(s.avasPresetId),
+            speedMode = mode,
+            volumePct = s.avasVolumePct
+        )
+    }
+
+    fun setAvasVolume(volumePct: Int) {
+        val clamped = volumePct.coerceIn(10, 100)
+        val s = _uiState.value.settings.copy(avasVolumePct = clamped)
+        updateSettings(s)
+        avasEngine.updateConfig(
+            enabled = s.avasEnabled,
+            preset = AvasPreset.fromId(s.avasPresetId),
+            speedMode = AvasSpeedMode.fromId(s.avasSpeedModeId),
+            volumePct = clamped
+        )
+    }
+
+    fun triggerAvasTestSweep() {
+        avasEngine.triggerTestSweep()
+        _uiState.update { it.copy(avasTestActive = true) }
     }
 
     suspend fun copyPickedImage(uri: Uri): String? = storage.copyPickedImage(uri)
@@ -2360,6 +2995,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         gpsWatchdogJob?.cancel()
         mapsStreamJob?.cancel()
         devSimJob?.cancel()
+        konvoiPublishJob?.cancel()
+        mqttClient.stop()
+        avasEngine.stopAll()
         MidForegroundService.stop(getApplication())
         locationTts.dispose()
         btClassic.dispose()

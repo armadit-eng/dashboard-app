@@ -299,18 +299,30 @@ object RoutePhysics {
 
     fun exportTripGpx(trip: TripRecord): String {
         val sb = StringBuilder()
+        val isoFmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        val title = "Trip ${trip.startArea.ifBlank { "EV" }} - ${trip.endArea.ifBlank { trip.id }}"
         sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-        sb.appendLine("""<gpx version="1.1" creator="Dashboard App EV">""")
-        sb.appendLine("""<trk><name>Trip ${trip.id}</name><trkseg>""")
-        for (p in trip.pathPoints) {
+        sb.appendLine("""<gpx version="1.1" creator="Dashboard App EV" xmlns="http://www.topografix.com/GPX/1/1">""")
+        sb.appendLine("""<metadata><name>${xmlEscape(title)}</name><time>${isoFmt.format(java.util.Date(trip.endTimeMs))}</time></metadata>""")
+        sb.appendLine("""<trk><name>${xmlEscape(title)}</name><type>Motorcycling</type><trkseg>""")
+        val n = trip.pathPoints.size
+        val startMs = if (trip.startTimeMs > 0L && trip.startTimeMs < trip.endTimeMs) trip.startTimeMs
+        else trip.endTimeMs - max(60_000L, n.toLong() * 5_000L)
+        val spanMs = max(1_000L, trip.endTimeMs - startMs)
+        trip.pathPoints.forEachIndexed { idx, p ->
             val ele = p.altM?.let { String.format(Locale.US, "<ele>%.1f</ele>", it) } ?: ""
+            val ptMs = if (n > 1) startMs + (spanMs * idx) / (n - 1) else trip.endTimeMs
+            val timeTag = "<time>${isoFmt.format(java.util.Date(ptMs))}</time>"
             sb.appendLine(
                 String.format(
                     Locale.US,
-                    """  <trkpt lat="%.6f" lon="%.6f">%s</trkpt>""",
+                    """  <trkpt lat="%.6f" lon="%.6f">%s%s</trkpt>""",
                     p.lat,
                     p.lng,
-                    ele
+                    ele,
+                    timeTag
                 )
             )
         }

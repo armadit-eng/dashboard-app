@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -60,6 +62,7 @@ import com.dashboard.app.dashboard_app.model.TripRecord
 import com.dashboard.app.dashboard_app.ui.components.ChartSeries
 import com.dashboard.app.dashboard_app.ui.components.CockpitCard
 import com.dashboard.app.dashboard_app.ui.components.MultiSeriesChart
+import com.dashboard.app.dashboard_app.ui.components.TripCompareSheet
 import com.dashboard.app.dashboard_app.ui.components.TripReplayCard
 import com.dashboard.app.dashboard_app.ui.theme.LocalCockpitColors
 import com.dashboard.app.dashboard_app.viewmodel.DashboardUiState
@@ -87,6 +90,28 @@ fun StatsScreen(
     val dateFmt = remember { SimpleDateFormat("dd MMM • HH:mm", Locale.getDefault()) }
 
     var selectedTrip by remember { mutableStateOf<TripRecord?>(null) }
+    var compareMode by remember { mutableStateOf(false) }
+    var compareSelectionIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showCompareSheet by remember { mutableStateOf(false) }
+
+    val comparePair = remember(compareSelectionIds, trips) {
+        if (compareSelectionIds.size == 2) {
+            val a = trips.firstOrNull { it.id == compareSelectionIds[0] }
+            val b = trips.firstOrNull { it.id == compareSelectionIds[1] }
+            if (a != null && b != null) a to b else null
+        } else null
+    }
+
+    if (showCompareSheet && comparePair != null) {
+        TripCompareSheet(
+            tripA = comparePair.first,
+            tripB = comparePair.second,
+            onSwapTrips = {
+                compareSelectionIds = compareSelectionIds.reversed()
+            },
+            onDismiss = { showCompareSheet = false }
+        )
+    }
 
     selectedTrip?.let { t ->
         ModalBottomSheet(
@@ -185,17 +210,35 @@ fun StatsScreen(
                     modifier = Modifier.weight(1f)
                 )
                 if (trips.isNotEmpty()) {
-                    FilledTonalButton(
-                        onClick = {
-                            onShareText(RoutePhysics.exportTripsCsv(trips), "Riwayat Trip EV (CSV)")
-                        },
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("export_trips_csv_button")
-                    ) {
-                        Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Ekspor CSV")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (trips.size >= 2) {
+                            OutlinedButton(
+                                onClick = {
+                                    compareMode = !compareMode
+                                    compareSelectionIds = emptyList()
+                                    showCompareSheet = false
+                                },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("toggle_trip_compare_button")
+                            ) {
+                                Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (compareMode) "Batal" else "Bandingkan", fontSize = 12.sp)
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                onShareText(RoutePhysics.exportTripsCsv(trips), "Riwayat Trip EV (CSV)")
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("export_trips_csv_button")
+                        ) {
+                            Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("CSV", fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -439,7 +482,41 @@ fun StatsScreen(
         }
 
         item {
-            Text("RIWAYAT PERJALANAN", style = MaterialTheme.typography.labelMedium, color = c.textMuted)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "RIWAYAT PERJALANAN",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.textMuted,
+                    modifier = Modifier.weight(1f)
+                )
+                if (compareMode) {
+                    Text(
+                        "Pilih 2 trip (${compareSelectionIds.size}/2)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.accent
+                    )
+                }
+            }
+        }
+
+        if (compareMode && compareSelectionIds.size == 2) {
+            item {
+                Button(
+                    onClick = { showCompareSheet = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_trip_compare_sheet_button")
+                ) {
+                    Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Bandingkan 2 Trip Terpilih")
+                }
+            }
         }
 
         if (trips.isEmpty()) {
@@ -453,21 +530,56 @@ fun StatsScreen(
             }
         } else {
             items(trips, key = { it.id }) { t ->
+                val selIdx = compareSelectionIds.indexOf(t.id)
+                val isSelectedForCompare = selIdx >= 0
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .clickable { selectedTrip = t }
+                        .clickable {
+                            if (compareMode) {
+                                compareSelectionIds = when {
+                                    isSelectedForCompare -> compareSelectionIds.filterNot { it == t.id }
+                                    compareSelectionIds.size < 2 -> compareSelectionIds + t.id
+                                    else -> listOf(compareSelectionIds[1], t.id)
+                                }
+                            } else {
+                                selectedTrip = t
+                            }
+                        }
                         .testTag("trip_item_${t.id}"),
                     shape = RoundedCornerShape(18.dp),
-                    color = c.surfaceCard,
-                    border = BorderStroke(1.dp, c.borderSubtle)
+                    color = if (isSelectedForCompare) c.accent.copy(alpha = 0.12f) else c.surfaceCard,
+                    border = BorderStroke(
+                        width = if (isSelectedForCompare) 1.5.dp else 1.dp,
+                        color = if (isSelectedForCompare) c.accent else c.borderSubtle
+                    )
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Route, contentDescription = null, tint = c.accent)
+                        if (isSelectedForCompare) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (selIdx == 0) c.accent else c.accentSecondary,
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = if (selIdx == 0) "A" else "B",
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        } else {
+                            Icon(Icons.Rounded.Route, contentDescription = null, tint = c.accent)
+                        }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

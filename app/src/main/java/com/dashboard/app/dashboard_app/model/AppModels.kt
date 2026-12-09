@@ -110,7 +110,19 @@ data class AppSettings(
     val autoCheckAppUpdate: Boolean = true,
     val appUpdateCheckUrl: String = DEFAULT_APP_UPDATE_URL,
     val snoozedUpdateVersion: String = "",
-    val snoozedUpdateAtMs: Long = 0L
+    val snoozedUpdateAtMs: Long = 0L,
+    val konvoiClientId: String = "",
+    val konvoiRiderName: String = "Rider EV",
+    val konvoiCode: String = "",
+    val konvoiBrokerUrl: String = "",
+    val konvoiBrokerUsername: String = "",
+    val konvoiBrokerPassword: String = "",
+    val speedLimitAlertEnabled: Boolean = true,
+    val hazardAlertEnabled: Boolean = true,
+    val avasEnabled: Boolean = false,
+    val avasPresetId: String = "cyber",
+    val avasSpeedModeId: String = "auto28",
+    val avasVolumePct: Int = 65
 ) {
     val batteryPriority: BatterySourcePriority
         get() = BatterySourcePriority.fromId(batteryPriorityId)

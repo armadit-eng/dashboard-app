@@ -72,11 +72,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dashboard.app.dashboard_app.model.FieldNotePin
 import com.dashboard.app.dashboard_app.model.GeoPointX
+import com.dashboard.app.dashboard_app.model.KonvoiKumpulPoint
+import com.dashboard.app.dashboard_app.model.KonvoiMember
 import com.dashboard.app.dashboard_app.model.MapStyleOption
 import com.dashboard.app.dashboard_app.model.PlannedStop
+import com.dashboard.app.dashboard_app.model.RoadHazard
+import com.dashboard.app.dashboard_app.model.RoadHazardType
 import com.dashboard.app.dashboard_app.model.SpkluStation
 import com.dashboard.app.dashboard_app.service.TileCacheService
 import com.dashboard.app.dashboard_app.ui.theme.LocalCockpitColors
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.rounded.Flag
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -145,6 +154,9 @@ fun SlippyMapView(
     highlightedHillPoints: List<GeoPointX> = emptyList(),
     rangeKm: Double? = null,
     showRangeCircle: Boolean = false,
+    konvoiMembers: List<KonvoiMember> = emptyList(),
+    konvoiKumpulPoint: KonvoiKumpulPoint? = null,
+    roadHazards: List<RoadHazard> = emptyList(),
     onMapPanZoom: (newCenter: GeoPointX, newZoom: Double) -> Unit,
     onMapTap: ((GeoPointX) -> Unit)? = null,
     onMapLongPress: (GeoPointX) -> Unit,
@@ -758,6 +770,125 @@ fun SlippyMapView(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 12.sp
                         )
+                    }
+                }
+            }
+        }
+
+        // 5b. Road Hazards (OSM + Community EMQX)
+        val hzHalfPx = with(density) { 15.dp.roundToPx() }
+        var shownHazards = 0
+        for (hz in roadHazards) {
+            if (shownHazards >= 40) break
+            val pos = geoToScreen(GeoPointX(hz.lat, hz.lng))
+            if (pos.x in -40f..(widthPx + 40f) && pos.y in -40f..(heightPx + 40f)) {
+                shownHazards++
+                key(hz.id) {
+                    val hzColor = when (hz.hazardType) {
+                        RoadHazardType.BANJIR -> Color(0xFF0284C7)
+                        RoadHazardType.RUSAK -> Color(0xFFEA580C)
+                        RoadHazardType.MACET -> Color(0xFFDC2626)
+                        RoadHazardType.POLISI_TIDUR -> Color(0xFFF59E0B)
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .offset { IntOffset(pos.x.roundToInt() - hzHalfPx, pos.y.roundToInt() - hzHalfPx) }
+                            .size(30.dp),
+                        shape = CircleShape,
+                        color = hzColor.copy(alpha = 0.92f),
+                        border = BorderStroke(1.5.dp, Color.White),
+                        shadowElevation = 3.dp
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = hz.hazardType.shortBadge.take(3).uppercase(),
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5c. Live Konvoi Kumpul Point
+        if (konvoiKumpulPoint != null) {
+            val kPos = geoToScreen(GeoPointX(konvoiKumpulPoint.lat, konvoiKumpulPoint.lng))
+            if (kPos.x in -80f..(widthPx + 80f) && kPos.y in -60f..(heightPx + 60f)) {
+                val kHalf = with(density) { 18.dp.roundToPx() }
+                Column(
+                    modifier = Modifier.offset {
+                        IntOffset(kPos.x.roundToInt() - kHalf, kPos.y.roundToInt() - kHalf)
+                    },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFF59E0B),
+                        border = BorderStroke(1.5.dp, Color.White),
+                        shadowElevation = 4.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Flag,
+                                contentDescription = "Titik Kumpul Konvoi",
+                                tint = Color.Black,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                "KUMPUL",
+                                color = Color.Black,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5d. Live Konvoi Member Markers
+        val kmHalf = with(density) { 20.dp.roundToPx() }
+        konvoiMembers.forEach { member ->
+            val mPos = geoToScreen(GeoPointX(member.lat, member.lng))
+            if (mPos.x in -80f..(widthPx + 80f) && mPos.y in -60f..(heightPx + 60f)) {
+                key(member.id) {
+                    val mColor = when {
+                        member.socPct == null -> Color(0xFF10B981)
+                        member.socPct <= 20.0 -> Color(0xFFEF4444)
+                        member.socPct <= 40.0 -> Color(0xFFF59E0B)
+                        else -> Color(0xFF10B981)
+                    }
+                    Column(
+                        modifier = Modifier.offset {
+                            IntOffset(mPos.x.roundToInt() - kmHalf, mPos.y.roundToInt() - kmHalf)
+                        },
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xE60B1220),
+                            border = BorderStroke(1.dp, mColor)
+                        ) {
+                            Text(
+                                text = member.name.take(10) + (member.socPct?.let { " ${it.roundToInt()}%" } ?: ""),
+                                color = Color.White,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                        Surface(
+                            modifier = Modifier.size(14.dp),
+                            shape = CircleShape,
+                            color = mColor,
+                            border = BorderStroke(2.dp, Color.White)
+                        ) {}
                     }
                 }
             }

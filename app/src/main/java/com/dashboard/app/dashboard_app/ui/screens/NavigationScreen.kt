@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.EvStation
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.GpsOff
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
@@ -64,6 +65,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -113,10 +116,14 @@ import com.dashboard.app.dashboard_app.MapsNotifListener
 import com.dashboard.app.dashboard_app.MirrorRegionOverlay
 import com.dashboard.app.dashboard_app.engine.RoutePhysics
 import com.dashboard.app.dashboard_app.model.AppSettings
+import com.dashboard.app.dashboard_app.model.AvasPreset
+import com.dashboard.app.dashboard_app.model.AvasSpeedMode
 import com.dashboard.app.dashboard_app.model.GeoPointX
 import com.dashboard.app.dashboard_app.model.HillSegment
+import com.dashboard.app.dashboard_app.model.KonvoiConnStatus
 import com.dashboard.app.dashboard_app.model.MapStyleOption
 import com.dashboard.app.dashboard_app.model.PlannedStop
+import com.dashboard.app.dashboard_app.model.RoadHazardType
 import com.dashboard.app.dashboard_app.model.SavedPlace
 import com.dashboard.app.dashboard_app.model.SpkluStation
 import com.dashboard.app.dashboard_app.service.OfflineMapPackageService
@@ -125,8 +132,11 @@ import com.dashboard.app.dashboard_app.service.SpkluExportFormat
 import com.dashboard.app.dashboard_app.service.SpkluImportParser
 import com.dashboard.app.dashboard_app.service.TileCacheService
 import com.dashboard.app.dashboard_app.ui.components.AddSpkluDialog
+import com.dashboard.app.dashboard_app.ui.components.AvasSettingsSheet
 import com.dashboard.app.dashboard_app.ui.components.CatatNamaDialog
 import com.dashboard.app.dashboard_app.ui.components.FavoritesBottomSheet
+import com.dashboard.app.dashboard_app.ui.components.HazardReportSheet
+import com.dashboard.app.dashboard_app.ui.components.KonvoiBottomSheet
 import com.dashboard.app.dashboard_app.ui.components.MapPlacePopupCard
 import com.dashboard.app.dashboard_app.ui.components.MultiStopPlannerSheet
 import com.dashboard.app.dashboard_app.ui.components.OfflineMapSection
@@ -183,6 +193,20 @@ fun NavigationScreen(
     onRetryGps: () -> Unit,
     gpsDiagTextProvider: () -> String,
     onShareText: (text: String, subject: String) -> Unit,
+    onGenerateKonvoiCode: () -> String,
+    onUpdateKonvoiRiderAndBroker: (riderName: String, brokerUrl: String, username: String, password: String) -> Unit,
+    onJoinKonvoi: (code: String, riderName: String) -> Unit,
+    onLeaveKonvoi: () -> Unit,
+    onSetKonvoiKumpul: () -> Boolean,
+    onSendKonvoiPing: () -> Boolean,
+    onDismissKonvoiAlert: () -> Unit,
+    onSubmitHazardReport: (RoadHazardType, String) -> Boolean,
+    onRemoveCommunityHazard: (String) -> Unit,
+    onSetAvasEnabled: (Boolean) -> Unit,
+    onSetAvasPreset: (AvasPreset) -> Unit,
+    onSetAvasSpeedMode: (AvasSpeedMode) -> Unit,
+    onSetAvasVolume: (Int) -> Unit,
+    onTriggerAvasTestSweep: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = LocalCockpitColors.current
@@ -212,6 +236,9 @@ fun NavigationScreen(
     var showMultiStopSheet by remember { mutableStateOf(false) }
     var showFavoritesSheet by remember { mutableStateOf(false) }
     var showGpsDiag by remember { mutableStateOf(false) }
+    var showKonvoiSheet by remember { mutableStateOf(false) }
+    var showHazardSheet by remember { mutableStateOf(false) }
+    var showAvasSheet by remember { mutableStateOf(false) }
     var spkluDialogItem by remember { mutableStateOf<SpkluStation?>(null) }
     var addSpkluTarget by remember { mutableStateOf<Pair<String, GeoPointX>?>(null) }
     var spkluImportFeedback by remember { mutableStateOf<String?>(null) }
@@ -1261,6 +1288,55 @@ fun NavigationScreen(
         )
     }
 
+    if (showKonvoiSheet) {
+        KonvoiBottomSheet(
+            konvoi = state.konvoiState,
+            settings = state.settings,
+            riderLocation = state.gpsState.location,
+            onGenerateNewCode = onGenerateKonvoiCode,
+            onUpdateRiderAndBroker = onUpdateKonvoiRiderAndBroker,
+            onJoinOrCreate = onJoinKonvoi,
+            onLeaveKonvoi = onLeaveKonvoi,
+            onSetKumpulHere = onSetKonvoiKumpul,
+            onSendPing = onSendKonvoiPing,
+            onRouteToStop = { stop ->
+                onSetSingleDestination(stop)
+                followRider = false
+                mapCenter = GeoPointX(stop.lat, stop.lng)
+            },
+            onShareInvite = { txt ->
+                onShareText(txt, "Undangan Live Konvoi EV")
+            },
+            onDismiss = { showKonvoiSheet = false }
+        )
+    }
+
+    if (showHazardSheet) {
+        HazardReportSheet(
+            hazards = state.roadHazards,
+            riderLocation = state.gpsState.location,
+            settings = state.settings,
+            onSubmitReport = onSubmitHazardReport,
+            onRemoveHazard = onRemoveCommunityHazard,
+            onUpdateSettings = onUpdateSettings,
+            onDismiss = { showHazardSheet = false }
+        )
+    }
+
+    if (showAvasSheet) {
+        AvasSettingsSheet(
+            settings = state.settings,
+            currentSpeedKmh = state.effective.speedKmh,
+            testActive = state.avasTestActive,
+            onSetEnabled = onSetAvasEnabled,
+            onSetPreset = onSetAvasPreset,
+            onSetSpeedMode = onSetAvasSpeedMode,
+            onSetVolume = onSetAvasVolume,
+            onTriggerTestSweep = onTriggerAvasTestSweep,
+            onDismiss = { showAvasSheet = false }
+        )
+    }
+
     val scrubPoint = scrubSampleIdx?.let { route?.elevationSamples?.getOrNull(it)?.point }
     val highlightedHillPts = remember(route, selectedHill) {
         val h = selectedHill
@@ -1292,6 +1368,9 @@ fun NavigationScreen(
             highlightedHillPoints = highlightedHillPts,
             rangeKm = state.effective.rangeKm,
             showRangeCircle = state.settings.showRangeCircleOnMap,
+            konvoiMembers = state.konvoiState.members,
+            konvoiKumpulPoint = state.konvoiState.kumpulPoint,
+            roadHazards = state.roadHazards,
             onMapPanZoom = { newCenter, newZoom ->
                 followRider = false
                 mapCenter = newCenter
@@ -1629,6 +1708,94 @@ fun NavigationScreen(
                             )
                         }
                     }
+                    val konvoiActive = state.konvoiState.active
+                    Surface(
+                        shape = CircleShape,
+                        color = if (konvoiActive) Color(0xFF10B981).copy(alpha = 0.18f) else c.surfaceCard.copy(alpha = 0.94f),
+                        border = BorderStroke(1.2.dp, if (konvoiActive) Color(0xFF10B981) else c.borderSubtle),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .clickable { showKonvoiSheet = true }
+                            .testTag("quick_konvoi_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Groups,
+                                contentDescription = "Konvoi Live EMQX",
+                                tint = if (konvoiActive) Color(0xFF10B981) else c.accent,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (konvoiActive) "Konvoi ${state.konvoiState.code} (${state.konvoiState.members.size})" else "Konvoi Live",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (konvoiActive) Color(0xFF10B981) else Color.Unspecified
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = c.surfaceCard.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, c.warning.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .clickable { showHazardSheet = true }
+                            .testTag("quick_hazard_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Warning,
+                                contentDescription = "Lapor Kondisi Jalan",
+                                tint = c.warning,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Lapor Rawan (${state.roadHazards.size})",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    val avasOn = state.settings.avasEnabled
+                    Surface(
+                        shape = CircleShape,
+                        color = if (avasOn) c.accent.copy(alpha = 0.16f) else c.surfaceCard.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, if (avasOn) c.accent else c.borderSubtle),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .clickable { showAvasSheet = true }
+                            .testTag("quick_avas_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.VolumeUp,
+                                contentDescription = "Pengaturan Suara AVAS",
+                                tint = if (avasOn) c.accent else c.textMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (avasOn) "AVAS Aktif" else "Suara AVAS",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (avasOn) c.accent else Color.Unspecified
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1682,74 +1849,203 @@ fun NavigationScreen(
                 }
             }
 
-            // Compact live speed/telemetry pill on top-left when preview & popup aren't covering map
+            // Compact live speed/telemetry + Speed Limit Sign + Konvoi & Hazard HUD
             if (!showRoutePreview && tappedPlace == null) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = c.surfaceCard.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, c.borderSubtle),
-                    modifier = Modifier.align(Alignment.Start)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = c.surfaceCard.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, c.borderSubtle)
                     ) {
-                        Text(
-                            "${state.effective.speedKmh?.roundToInt()?.toString() ?: "0"} km/h",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = c.accent
-                        )
-                        Text(
-                            "${state.effective.combinedSocPct?.roundToInt()?.toString() ?: "—"}%",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            "${state.effective.combinedPowerW?.roundToInt()?.toString() ?: "—"}W",
-                            fontSize = 11.5.sp,
-                            color = c.textMuted
-                        )
-                        if (state.settings.offlineModeOnly) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFF22C55E).copy(alpha = 0.22f)
-                            ) {
-                                Text(
-                                    "OFFLINE",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF22C55E),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "${state.effective.speedKmh?.roundToInt()?.toString() ?: "0"} km/h",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (state.speedLimitState.overspeed) c.danger else c.accent
+                            )
+                            Text(
+                                "${state.effective.combinedSocPct?.roundToInt()?.toString() ?: "—"}%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "${state.effective.combinedPowerW?.roundToInt()?.toString() ?: "—"}W",
+                                fontSize = 11.5.sp,
+                                color = c.textMuted
+                            )
+                            if (state.settings.offlineModeOnly) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFF22C55E).copy(alpha = 0.22f)
+                                ) {
+                                    Text(
+                                        "OFFLINE",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF22C55E),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else if (state.offlineRouteActive) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.accent.copy(alpha = 0.2f)
+                                ) {
+                                    Text(
+                                        "RUTE OFFLINE",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = c.accent,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
-                        } else if (state.offlineRouteActive) {
-                            Surface(
-                                shape = CircleShape,
-                                color = c.accent.copy(alpha = 0.2f)
-                            ) {
+                            if (state.isRerouting) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.warning.copy(alpha = 0.25f)
+                                ) {
+                                    Text(
+                                        "REROUTE...",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = c.warning,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // OSM Traffic Speed Limit Sign Badge
+                    val speedLim = state.speedLimitState
+                    if (state.settings.speedLimitAlertEnabled && speedLim.limitKmh != null) {
+                        Surface(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("osm_speed_limit_badge"),
+                            shape = CircleShape,
+                            color = if (speedLim.overspeed) Color(0xFFDC2626) else Color.White,
+                            border = BorderStroke(3.5.dp, Color(0xFFDC2626)),
+                            shadowElevation = 4.dp
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    "RUTE OFFLINE",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = c.accent,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    text = "${speedLim.limitKmh}",
+                                    color = if (speedLim.overspeed) Color.White else Color.Black,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 14.sp
                                 )
                             }
                         }
-                        if (state.isRerouting) {
-                            Surface(
-                                shape = CircleShape,
-                                color = c.warning.copy(alpha = 0.25f)
+                    }
+
+                    // Active Konvoi Pill on HUD
+                    if (state.konvoiState.active) {
+                        val onlineCol = when (state.konvoiState.connStatus) {
+                            KonvoiConnStatus.CONNECTED -> Color(0xFF10B981)
+                            KonvoiConnStatus.ERROR -> c.danger
+                            else -> c.warning
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = c.surfaceCard.copy(alpha = 0.94f),
+                            border = BorderStroke(1.2.dp, onlineCol),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(CircleShape)
+                                .clickable { showKonvoiSheet = true }
+                                .testTag("hud_konvoi_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Icon(Icons.Rounded.Groups, contentDescription = "Konvoi aktif", tint = onlineCol, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    "REROUTE...",
-                                    fontSize = 10.sp,
+                                    "${state.konvoiState.code} • ${state.konvoiState.members.size}",
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = c.warning,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    color = onlineCol
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Active Road Hazard Proximity Banner
+                state.activeHazardAlert?.let { alert ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xEA7C2D12),
+                        border = BorderStroke(1.2.dp, Color(0xFFF59E0B)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showHazardSheet = true }
+                            .testTag("hud_hazard_alert_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Warning, contentDescription = null, tint = Color(0xFFFDE68A), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Hati-hati: ${alert.hazard.hazardType.label} (${alert.distanceM.roundToInt()} m)",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp
+                                )
+                                if (alert.hazard.note.isNotBlank()) {
+                                    Text(alert.hazard.note, color = Color(0xFFFDE68A), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Active Konvoi Alert Banner (Ping / Kumpul / Lag / Low SOC)
+                state.konvoiState.lastAlertMessage?.let { kMsg ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xE80F172A),
+                        border = BorderStroke(1.2.dp, Color(0xFF10B981)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("hud_konvoi_alert_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Groups, contentDescription = null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                kMsg,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { showKonvoiSheet = true }
+                            )
+                            IconButton(
+                                onClick = onDismissKonvoiAlert,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Tutup info konvoi", tint = Color.White, modifier = Modifier.size(16.dp))
                             }
                         }
                     }

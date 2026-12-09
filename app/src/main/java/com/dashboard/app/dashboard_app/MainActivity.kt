@@ -615,6 +615,10 @@ private fun MainTabContent(
                 onToggleDevSim = { viewModel.toggleDevTelemetrySimulation(it) },
                 onSendMotorAt = { viewModel.sendMotorCommand(it) },
                 onDismissIdleDrain = { viewModel.dismissIdleDrainWarning() },
+                onToggleAvas = { enabled ->
+                    viewModel.setAvasEnabled(enabled)
+                    onShowSnackbar(if (enabled) "Suara motor EV (AVAS) diaktifkan." else "Suara AVAS dimatikan.")
+                },
                 modifier = boundedMod
             )
             1 -> DiagnosisScreen(
@@ -688,6 +692,28 @@ private fun MainTabContent(
                 onRetryGps = onRetryGps,
                 gpsDiagTextProvider = { viewModel.gpsDiagText() },
                 onShareText = onShareText,
+                onGenerateKonvoiCode = { viewModel.generateNewKonvoiCode() },
+                onUpdateKonvoiRiderAndBroker = { name, url, user, pass ->
+                    viewModel.updateKonvoiRiderAndBroker(name, url, user, pass)
+                },
+                onJoinKonvoi = { code, name ->
+                    viewModel.joinOrCreateKonvoi(code, name)
+                },
+                onLeaveKonvoi = { viewModel.leaveKonvoi() },
+                onSetKonvoiKumpul = { viewModel.setKonvoiKumpulHere() },
+                onSendKonvoiPing = { viewModel.sendKonvoiPing() },
+                onDismissKonvoiAlert = { viewModel.dismissKonvoiAlert() },
+                onSubmitHazardReport = { type, note ->
+                    viewModel.submitHazardReport(type, note)
+                },
+                onRemoveCommunityHazard = { id ->
+                    viewModel.removeCommunityHazard(id)
+                },
+                onSetAvasEnabled = { viewModel.setAvasEnabled(it) },
+                onSetAvasPreset = { viewModel.setAvasPreset(it) },
+                onSetAvasSpeedMode = { viewModel.setAvasSpeedMode(it) },
+                onSetAvasVolume = { viewModel.setAvasVolume(it) },
+                onTriggerAvasTestSweep = { viewModel.triggerAvasTestSweep() },
                 modifier = screenMod
             )
             3 -> StatsScreen(
